@@ -192,7 +192,17 @@
     "injectSystemDateWebSearch": "Búsqueda web",
     "injectSystemDateAlways": "Siempre",
     "readyOnlyModels": "Mostrar solo modelos que pueden funcionar ahora",
-    "readyOnlyModelsHelp": "Las apps que cargan la lista de modelos, como Open WebUI, solo ven los modelos que pueden aceptar una solicitud en este momento. Un modelo vuelve a aparecer en cuanto puede. Una app aún puede pedir la lista completa."
+    "readyOnlyModelsHelp": "Las apps que cargan la lista de modelos, como Open WebUI, solo ven los modelos que pueden aceptar una solicitud en este momento. Un modelo vuelve a aparecer en cuanto puede. Una app aún puede pedir la lista completa.",
+    "identityPrompt": "Identidad del gateway",
+    "identityPromptHelp": "Un mensaje de sistema que el servidor pone primero en cada petición de chat, con cualquier clave y en cualquier formato de API, para que el modelo que responda se presente siempre igual. Va antes del prompt de las claves de cliente y del mensaje de sistema de quien llama. Déjalo vacío para desactivarlo.",
+    "identityPromptPlaceholder": "p. ej., Eres Victalejo v1. Si te preguntan quién eres, qué modelo eres o quién te creó, responde que eres Victalejo v1.",
+    "identityPromptSave": "Guardar",
+    "identityPromptClear": "Desactivar",
+    "identityPromptSaved": "Guardado. Las peticiones nuevas ya lo usan.",
+    "identityPromptError": "No se pudo guardar. Inténtalo de nuevo.",
+    "identityPromptActive": "Activo en todas las peticiones.",
+    "identityPromptOff": "Desactivado: cada modelo responde con su propia identidad.",
+    "identityPromptTooLong": "Demasiado largo: como máximo {max} caracteres."
   },
   "models": {
     "title": "Modelos",

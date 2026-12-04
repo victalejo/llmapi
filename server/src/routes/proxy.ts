@@ -19,6 +19,7 @@ import { retiredUpstreamSwitchedOffSql } from '../services/model-state.js';
 import { getActiveProfileId } from '../services/profile-models.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
+import { injectIdentityPrompt } from '../lib/identity-prompt.js';
 import { contentToString, estimateInputTokens, messageHasImage, normalizeOutboundContent, sanitizeResponse } from '../lib/content.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
@@ -1533,7 +1534,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
     ? parsed.data.max_tokens : 128;
   const stop = providerSafeStop(parsed.data.stop);
   // A profile's enforced prompt goes ahead of the autocomplete system message.
-  const messages = prependSystemPrompt(completionPromptToMessages(prompt, suffix), auth.systemPrompt);
+  const messages = injectIdentityPrompt(prependSystemPrompt(completionPromptToMessages(prompt, suffix), auth.systemPrompt));
   const estimatedInputTokens = messages.reduce((sum, m) => sum + Math.ceil(contentToString(m.content).length / 4), 0);
   // Cap the reserved output so a huge client-set max_tokens doesn't falsely
   // exclude the whole model pool (#470); input is still counted in full. The
@@ -2177,6 +2178,9 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // provider-side cache prefix stays stable across requests. Neutral no-op for
   // the unified key and for profiles without a prompt.
   messages = prependSystemPrompt(messages, auth.systemPrompt);
+
+  // Gateway identity prompt: first of all, ahead of the profile prompt.
+  messages = injectIdentityPrompt(messages);
 
   // Downscale over-threshold inline images before estimation/routing so the
   // token budget, payload limits, and upstream transfer all see the shrunk

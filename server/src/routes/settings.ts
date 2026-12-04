@@ -39,6 +39,7 @@ import {
   setSystemDateMode,
 } from '../lib/system-date.js';
 import { isModelsReadyOnlyDefault, setModelsReadyOnlyDefault } from '../services/model-listing.js';
+import { getIdentityPrompt, MAX_IDENTITY_PROMPT_LENGTH, setIdentityPrompt } from '../lib/identity-prompt.js';
 
 export const settingsRouter = Router();
 
@@ -123,6 +124,30 @@ settingsRouter.put('/system-date', (req: Request, res: Response) => {
     return;
   }
   res.json({ mode: setSystemDateMode(parsed.data.mode) });
+});
+
+// Gateway identity prompt: a system message put first in every chat request,
+// so every upstream model presents itself the same way. '' turns it off.
+const identityPromptSchema = z.object({
+  prompt: z.string().max(MAX_IDENTITY_PROMPT_LENGTH),
+}).strict();
+
+settingsRouter.get('/identity-prompt', (_req: Request, res: Response) => {
+  res.json({ prompt: getIdentityPrompt() });
+});
+
+settingsRouter.put('/identity-prompt', (req: Request, res: Response) => {
+  const parsed = identityPromptSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: {
+        message: `Invalid identity prompt: ${parsed.error.issues.map(error => error.message).join(', ')}`,
+        type: 'invalid_request_error',
+      },
+    });
+    return;
+  }
+  res.json({ prompt: setIdentityPrompt(parsed.data.prompt) });
 });
 
 settingsRouter.get('/compression', (_req: Request, res: Response) => {

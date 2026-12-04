@@ -192,7 +192,17 @@
     "injectSystemDateWebSearch": "Web search",
     "injectSystemDateAlways": "Always",
     "readyOnlyModels": "Only list models that can run now",
-    "readyOnlyModelsHelp": "Apps that load the model list, such as Open WebUI, see only models that can take a request right now. A model shows again as soon as it can. An app can still ask for the full list."
+    "readyOnlyModelsHelp": "Apps that load the model list, such as Open WebUI, see only models that can take a request right now. A model shows again as soon as it can. An app can still ask for the full list.",
+    "identityPrompt": "Gateway identity",
+    "identityPromptHelp": "A system message the server puts first in every chat request, on every key and every API format, so whichever model answers presents itself the same way. It goes ahead of client-key prompts and the caller's own system message. Leave empty to turn it off.",
+    "identityPromptPlaceholder": "e.g. You are Victalejo v1. When asked who you are, which model you are or who made you, answer that you are Victalejo v1.",
+    "identityPromptSave": "Save",
+    "identityPromptClear": "Turn off",
+    "identityPromptSaved": "Saved. New requests use it now.",
+    "identityPromptError": "Could not save. Try again.",
+    "identityPromptActive": "Active on every request.",
+    "identityPromptOff": "Off: models answer as themselves.",
+    "identityPromptTooLong": "Too long: at most {max} characters."
   },
   "models": {
     "title": "Models",

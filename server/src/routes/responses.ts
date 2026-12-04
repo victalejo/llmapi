@@ -15,6 +15,7 @@ import { retiredUpstreamSwitchedOffSql } from '../services/model-state.js';
 import { getActiveProfileId } from '../services/profile-models.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
+import { injectIdentityPrompt } from '../lib/identity-prompt.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
 import { contentToString, estimateInputTokens, messageHasImage } from '../lib/content.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
@@ -793,6 +794,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   // compressed away, first in the list so the caller's own instructions
   // (`instructions` / system input items) follow it and cannot override it.
   messages = prependSystemPrompt(messages, auth.systemPrompt);
+  // Gateway identity prompt: first of all, ahead of the profile prompt.
+  messages = injectIdentityPrompt(messages);
 
   // Downscale over-threshold inline images before estimation/routing so the
   // token budget, payload limits, and upstream transfer all see the shrunk
