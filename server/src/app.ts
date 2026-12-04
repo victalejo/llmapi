@@ -53,6 +53,7 @@ import { addMissingV1Prefix } from './middleware/missing-v1.js';
 import { clientContextMiddleware } from './lib/client-context.js';
 import type { Config } from './lib/config.js';
 import { loadConfig } from './lib/config.js';
+import { modelMaskMiddleware } from './lib/model-mask.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -254,6 +255,13 @@ export function createApp(config?: Config) {
   // Caller identity (IP + User-Agent) for request analytics, carried in
   // AsyncLocalStorage so logRequest() can read it from any depth.
   app.use(clientContextMiddleware);
+
+  // Public model name: inference responses stop naming the upstream model and
+  // provider (lib/model-mask.ts). No-op until the operator sets a name.
+  app.use(
+    ['/v1', '/v1beta', '/api/chat', '/api/generate', '/api/embed', '/api/embeddings'],
+    modelMaskMiddleware,
+  );
 
   // Ollama emulation owns only its exact fixed /api/* paths. Mount it before
   // the dashboard session gate because real Ollama clients do not use that

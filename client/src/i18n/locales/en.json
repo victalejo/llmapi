@@ -202,7 +202,13 @@
     "identityPromptError": "Could not save. Try again.",
     "identityPromptActive": "Active on every request.",
     "identityPromptOff": "Off: models answer as themselves.",
-    "identityPromptTooLong": "Too long: at most {max} characters."
+    "identityPromptTooLong": "Too long: at most {max} characters.",
+    "publicModelName": "Public model name",
+    "publicModelNameHelp": "When set, API responses show this name in the model field instead of the real model, and drop the headers and fields that name the provider. The Playground, your request log and analytics still show the real model. Leave empty to turn it off.",
+    "publicModelNamePlaceholder": "e.g. victalejo-v1",
+    "publicModelNameInvalid": "Use up to 80 letters, digits, spaces, \".\", \"_\", \"-\", \":\" or \"/\".",
+    "publicModelNameActive": "API responses show \"{name}\" as the model.",
+    "publicModelNameOff": "Off: API responses show the real model."
   },
   "models": {
     "title": "Models",

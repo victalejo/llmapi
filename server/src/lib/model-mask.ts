@@ -1,0 +1,139 @@
+import type { NextFunction, Request, Response } from 'express';
+import { getSetting, setSetting } from '../db/index.js';
+import { validateSession } from '../services/auth.js';
+
+// Public model name. When set, inference responses stop revealing which
+// upstream model and provider answered: every `model` / `modelVersion` field
+// (JSON bodies and streamed SSE / NDJSON chunks alike) reads as this name, the
+// `_routed_via` body field is dropped, and the routing headers that name the
+// provider or model (X-Routed-Via, X-Provider, X-Model, fallback trail...) are
+// not sent.
+//
+// The real route is still recorded in the request log and analytics. A request
+// that also carries a valid dashboard session (X-Dashboard-Token, as the
+// Playground sends it) sees the real model, so the operator keeps visibility.
+//
+// Precedence: dashboard setting > FREELLMAPI_PUBLIC_MODEL_NAME env var > off.
+
+export const PUBLIC_MODEL_NAME_SETTING = 'public_model_name';
+export const PUBLIC_MODEL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/ -]{0,79}$/;
+
+export const MASKED_HEADERS: ReadonlySet<string> = new Set([
+  'x-routed-via',
+  'x-provider',
+  'x-model',
+  'x-fallback-trail',
+  'x-fallback-detail',
+  'x-fallback-attempts',
+  'x-block-cause-detail',
+]);
+
+const MODEL_KEYS: ReadonlySet<string> = new Set(['model', 'modelVersion', 'model_version']);
+const HIDDEN_KEYS: ReadonlySet<string> = new Set(['_routed_via']);
+
+export function getPublicModelName(): string {
+  try {
+    const stored = getSetting(PUBLIC_MODEL_NAME_SETTING);
+    if (stored !== undefined) return stored.trim();
+  } catch {
+    // DB may not be initialized yet in isolated unit tests; fall through to env.
+  }
+  return (process.env.FREELLMAPI_PUBLIC_MODEL_NAME ?? '').trim();
+}
+
+export function setPublicModelName(name: string): string {
+  const value = name.trim();
+  setSetting(PUBLIC_MODEL_NAME_SETTING, value);
+  return value;
+}
+
+/** A copy of `value` with every model field renamed and routing fields removed. */
+export function maskModelInValue(value: unknown, publicName: string): unknown {
+  if (Array.isArray(value)) return value.map(item => maskModelInValue(item, publicName));
+  if (value === null || typeof value !== 'object') return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+    if (HIDDEN_KEYS.has(key)) continue;
+    out[key] = MODEL_KEYS.has(key) && typeof inner === 'string'
+      ? publicName
+      : maskModelInValue(inner, publicName);
+  }
+  return out;
+}
+
+const MODEL_FIELD_RE = /"(model|modelVersion|model_version)"(\s*):(\s*)"(?:[^"\\]|\\.)*"/g;
+// `_routed_via` is a flat object ({ platform, model }); remove it with the comma
+// that joins it to its neighbour so the JSON stays valid.
+const ROUTED_VIA_RE = /,\s*"_routed_via"\s*:\s*\{[^{}]*\}|"_routed_via"\s*:\s*\{[^{}]*\}\s*,?/g;
+
+/** The same masking, on serialized JSON / SSE / NDJSON text. */
+export function maskModelInText(text: string, publicName: string): string {
+  const quoted = JSON.stringify(publicName);
+  return text
+    .replace(ROUTED_VIA_RE, '')
+    .replace(MODEL_FIELD_RE, (_m, key: string, a: string, b: string) => `"${key}"${a}:${b}${quoted}`);
+}
+
+function isTextual(res: Response): boolean {
+  const type = String(res.getHeader('content-type') ?? '');
+  return type === '' || /json|event-stream|text\//i.test(type);
+}
+
+// A dashboard session arrives as X-Dashboard-Token (the Playground, which
+// authenticates /v1 with the unified key) or as the Bearer itself (dashboard
+// pages calling the shared Ollama /api/embeddings path).
+function hasDashboardSession(req: Request): boolean {
+  const header = req.headers['x-dashboard-token'];
+  const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  return [header, bearer].some(token => typeof token === 'string' && token.length > 0 && validateSession(token) !== null);
+}
+
+// The model catalog (GET /v1/models, /v1beta/models, /v1/models/:id) lists ids
+// clients choose from; it is not a response that reveals who answered.
+function isModelCatalog(req: Request): boolean {
+  return req.method === 'GET' && /^\/(v1|v1beta)\/models(\/[^:]*)?(\?|$)/.test(req.originalUrl);
+}
+
+/**
+ * Mount on the inference surfaces. No-op while no public model name is set, on
+ * the model catalog (/v1/models), and for dashboard-session requests.
+ */
+export function modelMaskMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const publicName = getPublicModelName();
+  if (!publicName || isModelCatalog(req) || hasDashboardSession(req)) {
+    next();
+    return;
+  }
+
+  const setHeader = res.setHeader.bind(res);
+  res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+    if (MASKED_HEADERS.has(name.toLowerCase())) return res;
+    return setHeader(name, value);
+  }) as typeof res.setHeader;
+
+  const json = res.json.bind(res);
+  res.json = ((body?: unknown) => json(maskModelInValue(body, publicName))) as typeof res.json;
+
+  const maskChunk = (chunk: unknown, encoding?: BufferEncoding): unknown => {
+    if (chunk == null || !isTextual(res)) return chunk;
+    if (typeof chunk === 'string') return maskModelInText(chunk, publicName);
+    if (Buffer.isBuffer(chunk)) return Buffer.from(maskModelInText(chunk.toString(encoding ?? 'utf8'), publicName), 'utf8');
+    return chunk;
+  };
+
+  const write = res.write.bind(res) as (...args: unknown[]) => boolean;
+  res.write = ((chunk: unknown, ...rest: unknown[]) => write(maskChunk(chunk, typeof rest[0] === 'string' ? rest[0] as BufferEncoding : undefined), ...rest)) as typeof res.write;
+
+  const end = res.end.bind(res) as (...args: unknown[]) => Response;
+  res.end = ((chunk?: unknown, ...rest: unknown[]) => {
+    if (chunk == null || typeof chunk === 'function') return end(chunk, ...rest);
+    const masked = maskChunk(chunk, typeof rest[0] === 'string' ? rest[0] as BufferEncoding : undefined);
+    // res.send() sets Content-Length before calling end(); keep it truthful.
+    if (masked !== chunk && !res.headersSent && res.getHeader('content-length') !== undefined) {
+      setHeader('Content-Length', Buffer.byteLength(masked as string | Buffer));
+    }
+    return end(masked, ...rest);
+  }) as typeof res.end;
+
+  next();
+}
