@@ -198,7 +198,7 @@ async function promptForKey(provider = false): Promise<string> {
   rl.on('SIGINT', cancel);
   rl.on('close', cancel);
   try {
-    const answer = rl.question(provider ? 'Provider API key: ' : 'FreeLLMAPI unified API key: ', {
+    const answer = rl.question(provider ? 'Provider API key: ' : 'Victalejo unified API key: ', {
       signal: controller.signal,
     });
     muted = true;
@@ -231,7 +231,7 @@ async function catalog(url: string, apiKey: string, availableOnly = true): Promi
       : undefined;
     const reason = cause ?? (error instanceof Error ? error.message : String(error));
     throw new Error(
-      `Could not reach the FreeLLMAPI gateway at ${rootUrl(url)} (${reason}). `
+      `Could not reach the Victalejo gateway at ${rootUrl(url)} (${reason}). `
       + 'Check that the server is running, or point the CLI at it with --url or FREELLMAPI_URL.',
     );
   }
@@ -299,7 +299,7 @@ export function resolvePinnedModel(
   // to be told which roster the verdict below came from.
   if (rosters.degradedReason) {
     warn(
-      `freellmapi: could not fetch the unfiltered model catalog (${rosters.degradedReason}). `
+      `victalejo: could not fetch the unfiltered model catalog (${rosters.degradedReason}). `
       + `Checking '${requested}' against the available-only roster instead — a model that `
       + 'exists but is out of quota may be reported as unknown.\n',
     );
@@ -311,7 +311,7 @@ export function resolvePinnedModel(
   // we should make silently.
   if (resolved.unavailable) {
     warn(
-      `freellmapi: '${resolved.id}' is registered but not currently available `
+      `victalejo: '${resolved.id}' is registered but not currently available `
       + '(out of quota, cooling down, or its key is disabled). Launching anyway.\n',
     );
   }
@@ -320,10 +320,10 @@ export function resolvePinnedModel(
 
 function help(): string {
   return [
-    'FreeLLMAPI coding-agent setup and provider key management',
+    'Victalejo coding-agent setup and provider key management',
     '',
     'Usage:',
-    '  freellmapi <command> [--url URL] [--api-key KEY] [--profile NAME] [--model ID] [--dry-run]',
+    '  victalejo <command> [--url URL] [--api-key KEY] [--profile NAME] [--model ID] [--dry-run]',
     '',
     'Commands:',
     ...tools.map(tool => `  ${tool.command.padEnd(17)} ${tool.name}`),
@@ -439,7 +439,7 @@ export function claudeLaunchEnv(
     if (!fs.existsSync(directory)) {
       throw new Error(
         `Claude profile '${options.profile}' has no configuration directory at ${directory}. `
-        + `Create it with: freellmapi setup-claude --profile ${options.profile}`,
+        + `Create it with: victalejo setup-claude --profile ${options.profile}`,
       );
     }
     env.CLAUDE_CONFIG_DIR = directory;
@@ -493,7 +493,7 @@ export function codexArgs(url: string, selected: string): string[] {
   return [
     '-c', 'model_provider="freellmapi"',
     '-c', `model=${JSON.stringify(selected)}`,
-    '-c', 'model_providers.freellmapi.name="FreeLLMAPI"',
+    '-c', 'model_providers.freellmapi.name="Victalejo"',
     '-c', `model_providers.freellmapi.base_url=${JSON.stringify(`${rootUrl(url)}/v1`)}`,
     '-c', 'model_providers.freellmapi.wire_api="responses"',
     '-c', 'model_providers.freellmapi.env_key="FREELLMAPI_API_KEY"',
@@ -601,19 +601,19 @@ export function unsupportedNodeVersion(
 ): string | null {
   if (!version || !Number.isFinite(major)) return null; // Non-Node runtimes: don't guess.
   if (major >= 20) return null;
-  return `freellmapi requires Node.js 20 or newer (found ${version}). Install one from https://nodejs.org and re-run.`;
+  return `victalejo requires Node.js 20 or newer (found ${version}). Install one from https://nodejs.org and re-run.`;
 }
 
 if (isDirectExecution()) {
   const unsupported = unsupportedNodeVersion();
   if (unsupported) {
-    process.stderr.write(`freellmapi: ${unsupported}\n`);
+    process.stderr.write(`victalejo: ${unsupported}\n`);
     process.exitCode = 1;
   } else {
     main().then(
       code => { process.exitCode = code; },
       error => {
-        process.stderr.write(`freellmapi: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`victalejo: ${error instanceof Error ? error.message : String(error)}\n`);
         process.exitCode = 1;
       },
     );

@@ -1,31 +1,20 @@
 {
-  "name": "freellmapi",
+  "name": "victalejo",
   "version": "0.8.6",
-  "description": "Set up coding agents to use a FreeLLMAPI gateway",
+  "description": "Set up coding agents to use the Victalejo LLM gateway",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/tashfeenahmed/freellmapi.git",
-    "directory": "cli"
-  },
-  "homepage": "https://github.com/tashfeenahmed/freellmapi/tree/main/cli#readme",
-  "bugs": {
-    "url": "https://github.com/tashfeenahmed/freellmapi/issues"
-  },
   "keywords": [
-    "freellmapi",
+    "victalejo",
     "llm",
     "openai-compatible",
     "claude-code",
     "codex",
-    "aider",
-    "cline",
     "coding-agent",
     "cli"
   ],
   "type": "module",
   "bin": {
-    "freellmapi": "dist/index.js"
+    "victalejo": "dist/index.js"
   },
   "exports": {
     ".": "./dist/index.js",
@@ -77,5 +66,6 @@
     "eslint": "^9.39.4",
     "globals": "^17.4.0",
     "typescript-eslint": "^8.58.0"
-  }
+  },
+  "private": true
 }

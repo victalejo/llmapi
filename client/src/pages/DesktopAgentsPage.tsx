@@ -9,6 +9,7 @@ import catalog from '@/data/agent-tools.json'
 import { isTerminalAgent, type AgentSetupBridge, type SetupError, type SetupFile } from '../../../shared/agent-setup'
 import { useRecentAgents } from './useRecentAgents'
 import './desktop-agents.css'
+import { agentSetupCommand } from '@/lib/agent-setup-command'
 
 type Tool = typeof catalog[number]
 type Panel = 'details' | 'guide' | 'quit' | 'saved' | null
@@ -114,7 +115,7 @@ function AgentCard({ tool, bridge, state, update, active, activate, seen }: {
         {seen && <p>{t('agents.seenRecently')}</p>}
         {(id === 'claude' || id === 'codex') && <p>{t(id === 'claude' ? 'search.agentsBadgeClaude' : 'search.agentsBadgeCodex')}</p>}
         <Files files={paths ?? []} />
-        <code className="value">npx freellmapi {tool.command} --url {origin}</code>
+        <code className="value">{agentSetupCommand(origin, tool.command)}</code>
         {saved && <button className="subbutton" disabled={busy} onClick={connect}>{t('common.apply')}</button>} {docs}
       </>}
       {panel === 'quit' && <p>{t('agents.connect.quit')}</p>}

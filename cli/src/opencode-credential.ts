@@ -94,7 +94,7 @@ export async function nodeSqliteOpener(): Promise<OpenSqlite | null> {
 export function credentialSyncNote(result: CredentialSync): string | null {
   switch (result.status) {
     case 'updated':
-      return `Updated the FreeLLMAPI key stored in OpenCode's database (${result.dbPath}).`;
+      return `Updated the Victalejo key stored in OpenCode's database (${result.dbPath}).`;
     case 'unavailable':
       return 'OpenCode 2.4+ keeps a stored copy of the key that this Node.js cannot update. If OpenCode says '
         + '"Invalid API key", run this command again with Node.js 22.13 or newer.';

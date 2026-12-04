@@ -1,15 +1,16 @@
-# freellmapi
+# victalejo
 
-Point your coding agent at a [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi)
-gateway in one command. The generators read the models your server is actually
+Point your coding agent at the Victalejo LLM gateway in one command. The generators read the models your server is actually
 serving and write the config file each tool expects.
 
 ```bash
-npx freellmapi setup-claude --url http://localhost:3001 --api-key <your-key>
+npx -y https://llm.victalejo.dev/cli/victalejo.tgz setup-claude --url https://llm.victalejo.dev --api-key <your-key>
 ```
 
-No install step, no account. The unified API key comes from your FreeLLMAPI
-dashboard (or the tray popover in the desktop app).
+No install step, no account: the package is served by the gateway itself, at
+`/cli/victalejo.tgz`. The unified API key (it starts with `vic_`) comes from
+the gateway dashboard. Below, `victalejo <command>` is short for
+`npx -y https://llm.victalejo.dev/cli/victalejo.tgz <command>`.
 
 ## Commands
 
@@ -58,9 +59,9 @@ dashboard (or the tray popover in the desktop app).
 `launch` and `launch-codex` pass every other argument to the agent, in order:
 
 ```bash
-npx freellmapi launch-codex --yolo
-npx freellmapi launch -p "fix the failing tests"
-npx freellmapi launch -- --help   # after --, flags this CLI also uses (--help, --model...) go to the agent
+victalejo launch-codex --yolo
+victalejo launch -p "fix the failing tests"
+victalejo launch -- --help   # after --, flags this CLI also uses (--help, --model...) go to the agent
 ```
 
 Other commands reject options they do not know.
@@ -78,13 +79,13 @@ The CLI does not log in or persist the dashboard token.
 export FREELLMAPI_URL=http://localhost:3001
 export FREELLMAPI_DASHBOARD_TOKEN='<dashboard-session-token>'
 
-npx freellmapi keys add groq                 # hidden provider-key prompt
-npx freellmapi keys add groq --key '<key>'   # non-interactive alternative
-FREELLMAPI_PROVIDER_KEY=<key> npx freellmapi keys add groq   # or piped stdin; keeps the key out of argv
-npx freellmapi keys list
-npx freellmapi keys test groq                # check every stored Groq key
-npx freellmapi keys test groq --id 7         # check one key
-npx freellmapi keys remove groq --id 7
+victalejo keys add groq                 # hidden provider-key prompt
+victalejo keys add groq --key '<key>'   # non-interactive alternative
+FREELLMAPI_PROVIDER_KEY=<key> victalejo keys add groq   # or piped stdin; keeps the key out of argv
+victalejo keys list
+victalejo keys test groq                # check every stored Groq key
+victalejo keys test groq --id 7         # check one key
+victalejo keys remove groq --id 7
 ```
 
 `keys list` prints each key's ID, platform, enabled chat model count,
@@ -119,12 +120,5 @@ them into the child process environment for that run only.
 
 ## Requirements
 
-Node.js >= 20.18. A running FreeLLMAPI gateway
-([install guide](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/install/01-install.md)).
-
-## Links
-
-- [Clients & coding agents guide](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/clients/01-agent-clients.md)
-- [Issue tracker](https://github.com/tashfeenahmed/freellmapi/issues)
-
-MIT © Tashfeen Ahmed
+Node.js >= 20.18 and access to the Victalejo gateway (https://llm.victalejo.dev).
+API reference: https://llm.victalejo.dev/v1/docs

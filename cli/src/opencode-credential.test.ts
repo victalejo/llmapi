@@ -54,7 +54,7 @@ describe('syncOpencodeCredential', () => {
     const after = values();
     expect(JSON.parse(after.c1)).toEqual({ type: 'key', key: 'freellmapi-new' });
     expect(JSON.parse(after.c2)).toEqual({ type: 'oauth', refresh: 'r' });
-    expect(credentialSyncNote(result)).toContain('Updated the FreeLLMAPI key');
+    expect(credentialSyncNote(result)).toContain('Updated the Victalejo key');
   });
 
   it('keeps extra fields OpenCode stored and reports unchanged on a re-run', () => {

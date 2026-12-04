@@ -544,7 +544,7 @@ function buildCatalogEntries(filters: {
     context_length: autoContextWindow,
     // The largest prompt auto can still serve for a tool-calling request
     // (#2122, #2087). Additive and opt-in: clients size to context_window by
-    // default; `freellmapi setup-claude --context-window max` sizes to this.
+    // default; `victalejo setup-claude --context-window max` sizes to this.
     max_context_window: autoMaxContextWindow(),
     available: true,
     unavailable_reason: null,
