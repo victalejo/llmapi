@@ -15,6 +15,7 @@ import { getPublicModelName, hasDashboardSession } from './model-mask.js';
 import { redactProviderNamesInValue } from './provider-name-redaction.js';
 import { hashClientProfileKey, timingSafeStringEqual } from './system-prompt.js';
 import { validateUrlToken } from '../services/url-tokens.js';
+import { extractApiToken } from '../routes/proxy.js';
 
 // One stage in front of every inference surface (OpenAI /v1, Anthropic /v1,
 // Gemini /v1beta, Ollama /api/*), so the rules below hold whichever wire
@@ -99,16 +100,12 @@ function isPolicySurface(path: string): boolean {
   return path.startsWith('/v1/') || path === '/v1' || path.startsWith('/v1beta/') || OLLAMA_PATHS.has(path) || path === '/api/tags';
 }
 
-function headerValue(value: string | string[] | undefined): string | undefined {
-  const raw = Array.isArray(value) ? value[0] : value;
-  const trimmed = raw?.trim();
-  return trimmed || undefined;
-}
 
+// The same extraction every route authenticates with (routes/proxy.ts), so the
+// identity checked here is always the one the route then authorizes. Gemini
+// alone also accepts ?key= when no header carries a key.
 function tokenOf(req: Request): string | undefined {
-  const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '').trim();
-  if (bearer) return bearer;
-  const header = headerValue(req.headers['x-api-key']) ?? headerValue(req.headers['x-goog-api-key']);
+  const header = extractApiToken(req);
   if (header) return header;
   const query = surfacePath(req).startsWith('/v1beta/') && typeof req.query.key === 'string' ? req.query.key.trim() : '';
   return query || undefined;

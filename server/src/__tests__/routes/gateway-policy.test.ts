@@ -257,6 +257,13 @@ describe('review hardening', () => {
     expect(res.status).toBeLessThan(500);
   });
 
+  it('authorizes the same key it limits when several are sent', async () => {
+    const key = createClientKey({ daily_request_cap: 1 });
+    recordUsage(clientIdOf(key), 1, 10);
+    const res = await call('POST', '/v1/chat/completions', 'not-a-real-key', chat('victalejo-v1'), { 'x-api-key': key });
+    expect(res.status).toBe(401);
+  });
+
   it('applies to case and trailing-slash variants of a path', async () => {
     const key = createClientKey({ daily_request_cap: 1 });
     recordUsage(clientIdOf(key), 1, 10);
