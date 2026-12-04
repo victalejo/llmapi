@@ -29,6 +29,8 @@ import { apiFetch } from '@/lib/api'
 import { useDesktopLoginItem } from '@/lib/desktop-login-item'
 import { IdentityPromptSetting } from './identity-prompt-setting'
 import { PublicModelNameSetting } from './public-model-name-setting'
+import { BrandModelsSetting } from './brand-models-setting'
+import { PortalSetting } from './portal-setting'
 
 // Small info affordance used next to labels a first-time user can't be expected
 // to understand. It's a real <button> so it reaches the tooltip by keyboard
@@ -644,6 +646,12 @@ function GeneralSection({ open }: { open: boolean }) {
       </Row>
       <Row label={t('settings.publicModelName')} hint={t('settings.publicModelNameHelp')}>
         <PublicModelNameSetting open={open} />
+      </Row>
+      <Row label={t('settings.brandModels')} hint={t('settings.brandModelsHelp')}>
+        <BrandModelsSetting open={open} />
+      </Row>
+      <Row label={t('settings.portal')} hint={t('settings.portalHelp')}>
+        <PortalSetting open={open} />
       </Row>
       <Row
         label={t('settings.readyOnlyModels')}

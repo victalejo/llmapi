@@ -8,7 +8,9 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Switch } from '@/components/ui/switch'
 import { ConfirmButton } from '@/components/confirm-button'
-import { ChevronRight, RotateCw, Trash2 } from 'lucide-react'
+import { ChevronRight, Gauge, RotateCw, Trash2 } from 'lucide-react'
+import { ClientKeyLimitsEditor } from './client-key-limits-editor'
+import { hasLimits, type ClientKeyLimits, type ClientKeyUsage } from './client-key-limits'
 import { useI18n } from '@/i18n'
 
 interface ClientProfile {
@@ -17,6 +19,9 @@ interface ClientProfile {
   maskedKey: string
   systemPrompt: string | null
   enabled: boolean
+  limits?: ClientKeyLimits
+  usage?: ClientKeyUsage
+  expired?: boolean
 }
 
 type ProfileWithKey = ClientProfile & { key: string }
@@ -34,6 +39,7 @@ export function ClientProfilesSection() {
   // The freshly minted key (create/rotate) — shown once, never fetchable again.
   const [newKey, setNewKey] = useState<{ id: number; key: string } | null>(null)
   const [copied, setCopied] = useState(false)
+  const [editingLimits, setEditingLimits] = useState<number | null>(null)
 
   const { data: profiles = [] } = useQuery<ClientProfile[]>({
     queryKey: ['client-profiles'],
@@ -60,9 +66,15 @@ export function ClientProfilesSection() {
   })
 
   const update = useMutation({
-    mutationFn: ({ id, ...body }: { id: number; enabled?: boolean }) =>
+    mutationFn: ({ id, ...body }: { id: number; enabled?: boolean } & Partial<ClientKeyLimits>) =>
       apiFetch(`/api/client-profiles/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-    onSuccess: invalidate,
+    onSuccess: (_data, vars) => {
+      if (vars.dailyRequestCap !== undefined) {
+        setEditingLimits(null)
+        toast.success(t('keys.limits.saved'))
+      }
+      invalidate()
+    },
   })
 
   const rotate = useMutation({
@@ -128,42 +140,67 @@ export function ClientProfilesSection() {
           ) : (
             <ul className="divide-y">
               {profiles.map(p => (
-                <li key={p.id} className="flex items-center gap-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium truncate">{p.name}</span>
-                      <code className="font-mono text-[11px] text-muted-foreground">{p.maskedKey}</code>
+                <li key={p.id} className="py-2">
+                  <div className="flex items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium truncate">{p.name}</span>
+                        <code className="font-mono text-[11px] text-muted-foreground">{p.maskedKey}</code>
+                        {p.expired && (
+                          <span className="rounded-full border border-destructive/50 px-1.5 text-[10px] text-destructive">{t('keys.limits.expired')}</span>
+                        )}
+                      </div>
+                      {p.systemPrompt && (
+                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">{p.systemPrompt}</p>
+                      )}
+                      {hasLimits(p.limits) && <LimitsSummary limits={p.limits!} usage={p.usage} />}
                     </div>
-                    {p.systemPrompt && (
-                      <p className="text-[11px] text-muted-foreground truncate mt-0.5">{p.systemPrompt}</p>
-                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-expanded={editingLimits === p.id}
+                      title={t('keys.limits.edit')}
+                      aria-label={t('keys.limits.edit')}
+                      onClick={() => setEditingLimits(editingLimits === p.id ? null : p.id)}
+                    >
+                      <Gauge className="size-3.5" />
+                    </Button>
+                    <Switch
+                      size="sm"
+                      checked={p.enabled}
+                      onCheckedChange={(enabled) => update.mutate({ id: p.id, enabled })}
+                      aria-label={t('keys.cpEnabledAria')}
+                    />
+                    <ConfirmButton
+                      onConfirm={() => rotate.mutate(p.id)}
+                      size="icon-xs"
+                      armedSize="xs"
+                      confirmLabel={t('keys.cpRotate')}
+                      title={t('keys.cpRotate')}
+                      aria-label={t('keys.cpRotate')}
+                    >
+                      <RotateCw className="size-3.5" />
+                    </ConfirmButton>
+                    <ConfirmButton
+                      onConfirm={() => remove.mutate(p.id)}
+                      size="icon-xs"
+                      armedSize="xs"
+                      armedClassName="text-destructive"
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </ConfirmButton>
                   </div>
-                  <Switch
-                    size="sm"
-                    checked={p.enabled}
-                    onCheckedChange={(enabled) => update.mutate({ id: p.id, enabled })}
-                    aria-label={t('keys.cpEnabledAria')}
-                  />
-                  <ConfirmButton
-                    onConfirm={() => rotate.mutate(p.id)}
-                    size="icon-xs"
-                    armedSize="xs"
-                    confirmLabel={t('keys.cpRotate')}
-                    title={t('keys.cpRotate')}
-                    aria-label={t('keys.cpRotate')}
-                  >
-                    <RotateCw className="size-3.5" />
-                  </ConfirmButton>
-                  <ConfirmButton
-                    onConfirm={() => remove.mutate(p.id)}
-                    size="icon-xs"
-                    armedSize="xs"
-                    armedClassName="text-destructive"
-                    title={t('common.delete')}
-                    aria-label={t('common.delete')}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </ConfirmButton>
+                  {editingLimits === p.id && (
+                    <ClientKeyLimitsEditor
+                      limits={p.limits}
+                      usage={p.usage}
+                      saving={update.isPending}
+                      onSave={(limits) => update.mutate({ id: p.id, ...limits })}
+                      onCancel={() => setEditingLimits(null)}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
@@ -195,4 +232,19 @@ export function ClientProfilesSection() {
       )}
     </section>
   )
+}
+
+// One line under a key: what limits it carries and how much of them is used.
+function LimitsSummary({ limits, usage }: { limits: ClientKeyLimits; usage?: ClientKeyUsage }) {
+  const { t } = useI18n()
+  const fmt = new Intl.NumberFormat()
+  const parts: string[] = []
+  const used = (n: number | undefined, cap: number) => `${fmt.format(n ?? 0)}/${fmt.format(cap)}`
+  if (limits.dailyRequestCap > 0) parts.push(t('keys.limits.sumDailyRequests', { value: used(usage?.today.requests, limits.dailyRequestCap) }))
+  if (limits.dailyTokenCap > 0) parts.push(t('keys.limits.sumDailyTokens', { value: used(usage?.today.tokens, limits.dailyTokenCap) }))
+  if (limits.monthlyRequestCap > 0) parts.push(t('keys.limits.sumMonthlyRequests', { value: used(usage?.month.requests, limits.monthlyRequestCap) }))
+  if (limits.monthlyTokenCap > 0) parts.push(t('keys.limits.sumMonthlyTokens', { value: used(usage?.month.tokens, limits.monthlyTokenCap) }))
+  if (limits.expiresAt) parts.push(t('keys.limits.sumExpires', { date: new Date(limits.expiresAt).toLocaleDateString() }))
+  if (limits.allowedModels.length > 0) parts.push(t('keys.limits.sumModels', { models: limits.allowedModels.join(', ') }))
+  return <p className="mt-0.5 text-[11px] text-muted-foreground">{parts.join(' · ')}</p>
 }

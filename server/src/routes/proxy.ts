@@ -59,6 +59,9 @@ export const proxyRouter = Router();
 // Requesting this id means "let the router decide" — identical to omitting
 // `model` entirely.
 const AUTO_MODEL_ID = 'auto';
+// /v1/completions output budget when the request sets no max_tokens.
+export const COMPLETIONS_DEFAULT_MAX_TOKENS = 4096;
+export const COMPLETIONS_FIM_DEFAULT_MAX_TOKENS = 128;
 
 function isAutoModel(modelId: string | undefined): boolean {
   if (!modelId) return true;
@@ -1530,8 +1533,13 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
   const claudeAlias = resolveListedClaudeAlias(clientModel);
   const requestedModel = claudeAlias?.kind === 'model' ? claudeAlias.modelId : claudeAlias ? 'auto' : clientModel;
   const aliasTierChain = claudeAlias?.kind === 'tier' ? resolveModelGroupCandidates(claudeAlias.dbIds) : [];
+  // Default output budget when the caller sets none. Fill-in-the-middle
+  // (a `suffix`) is editor autocomplete and keeps the short 128; a plain prompt
+  // gets room for an actual answer, since reasoning models spend a large part
+  // of the budget thinking before they write anything.
   const max_tokens = parsed.data.max_tokens != null && parsed.data.max_tokens > 0
-    ? parsed.data.max_tokens : 128;
+    ? parsed.data.max_tokens
+    : (suffix ? COMPLETIONS_FIM_DEFAULT_MAX_TOKENS : COMPLETIONS_DEFAULT_MAX_TOKENS);
   const stop = providerSafeStop(parsed.data.stop);
   // A profile's enforced prompt goes ahead of the autocomplete system message.
   const messages = injectIdentityPrompt(prependSystemPrompt(completionPromptToMessages(prompt, suffix), auth.systemPrompt));
@@ -1544,7 +1552,7 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
   const estimatedTotal = estimatedInputTokens + outputReserve;
 
   // Guardrail: per-request token budget (request_max_tokens_budget, default
-  // off). max_tokens always has a value on this surface (default 128), so a
+  // off). max_tokens always has a value on this surface (see the defaults above), so a
   // violation can only reject — no capping branch.
   const budgetCheck = applyTokenBudget(estimatedInputTokens, max_tokens);
   if (budgetCheck.rejection) {

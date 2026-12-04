@@ -41,6 +41,18 @@ import {
 import { isModelsReadyOnlyDefault, setModelsReadyOnlyDefault } from '../services/model-listing.js';
 import { getIdentityPrompt, MAX_IDENTITY_PROMPT_LENGTH, setIdentityPrompt } from '../lib/identity-prompt.js';
 import { getPublicModelName, PUBLIC_MODEL_NAME_PATTERN, setPublicModelName } from '../lib/model-mask.js';
+import {
+  BRAND_MODEL_ID_PATTERN,
+  BrandModelsError,
+  getBrandModels,
+  hasCustomBrandModels,
+  MAX_BRAND_DESCRIPTION_LENGTH,
+  MAX_BRAND_MODELS,
+  MAX_BRAND_TARGET_LENGTH,
+  resetBrandModels,
+  setBrandModels,
+} from '../lib/brand-models.js';
+import { getPortalSettings, PORTAL_LIMITS, setPortalSettings } from '../lib/portal-settings.js';
 
 export const settingsRouter = Router();
 
@@ -176,6 +188,73 @@ settingsRouter.put('/public-model-name', (req: Request, res: Response) => {
     return;
   }
   res.json({ name: setPublicModelName(parsed.data.name) });
+});
+
+// Brand models (lib/brand-models.ts): the ids published under the public
+// name. PUT replaces the list; DELETE restores the defaults.
+const brandModelsSchema = z.object({
+  models: z.array(z.object({
+    id: z.string().trim().regex(BRAND_MODEL_ID_PATTERN),
+    target: z.string().trim().min(1).max(MAX_BRAND_TARGET_LENGTH),
+    description: z.string().max(MAX_BRAND_DESCRIPTION_LENGTH).optional().default(''),
+  })).max(MAX_BRAND_MODELS),
+});
+
+function brandModelsPayload() {
+  return { models: getBrandModels(), custom: hasCustomBrandModels() };
+}
+
+settingsRouter.get('/brand-models', (_req: Request, res: Response) => {
+  res.json(brandModelsPayload());
+});
+
+settingsRouter.put('/brand-models', (req: Request, res: Response) => {
+  const parsed = brandModelsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: {
+        message: `Invalid brand models: ${parsed.error.issues.map(e => (e.path.length ? `${e.path.join('.')}: ${e.message}` : e.message)).join(', ')}`,
+        type: 'invalid_request_error',
+      },
+    });
+    return;
+  }
+  try {
+    setBrandModels(parsed.data.models);
+  } catch (err) {
+    if (err instanceof BrandModelsError) {
+      res.status(400).json({ error: { message: err.message, type: 'invalid_request_error' } });
+      return;
+    }
+    throw err;
+  }
+  res.json(brandModelsPayload());
+});
+
+settingsRouter.delete('/brand-models', (_req: Request, res: Response) => {
+  resetBrandModels();
+  res.json(brandModelsPayload());
+});
+
+// Public portal text (lib/portal-settings.ts).
+const portalSchema = z.object({
+  title: z.string().max(PORTAL_LIMITS.title).optional(),
+  tagline: z.string().max(PORTAL_LIMITS.tagline).optional(),
+  plans: z.string().max(PORTAL_LIMITS.plans).optional(),
+  contact: z.string().max(PORTAL_LIMITS.contact).optional(),
+});
+
+settingsRouter.get('/portal', (_req: Request, res: Response) => {
+  res.json(getPortalSettings());
+});
+
+settingsRouter.put('/portal', (req: Request, res: Response) => {
+  const parsed = portalSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: 'Invalid portal settings: a field is too long', type: 'invalid_request_error' } });
+    return;
+  }
+  res.json(setPortalSettings(parsed.data));
 });
 
 settingsRouter.get('/compression', (_req: Request, res: Response) => {

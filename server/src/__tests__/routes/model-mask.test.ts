@@ -172,10 +172,10 @@ describe('Public model name', () => {
     expect(((await res.json()) as any).model).toBe('victalejo-v1');
   });
 
-  it('leaves the model catalog alone', async () => {
+  it('lists the brand models instead of the real catalog', async () => {
     await apiJson('PUT', '/api/settings/public-model-name', { name: 'victalejo-v1' });
     const res = await origFetch(`${baseUrl}/v1/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
     const json = await res.json() as any;
-    expect(json.data.some((m: any) => m.id === 'auto')).toBe(true);
+    expect(json.data.map((m: any) => m.id)).toEqual(['victalejo-v1', 'victalejo-v1-rapido', 'victalejo-v1-pro']);
   });
 });
