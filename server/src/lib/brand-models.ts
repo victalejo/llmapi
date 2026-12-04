@@ -27,9 +27,9 @@ export function defaultBrandModels(base: string): BrandModel[] {
   const id = base.trim().toLowerCase().replace(/\s+/g, '-');
   if (!BRAND_MODEL_ID_PATTERN.test(id)) return [];
   return [
-    { id, target: 'auto', description: 'Balanced: picks the best available model for each request.' },
-    { id: `${id}-rapido`, target: 'auto:fast', description: 'Fastest responses first.' },
-    { id: `${id}-pro`, target: 'auto:smart', description: 'Most capable models first, for harder tasks.' },
+    { id, target: 'auto', description: 'Equilibrado: elige el mejor modelo disponible para cada petición.' },
+    { id: `${id}-rapido`, target: 'auto:fast', description: 'Prioriza las respuestas más rápidas.' },
+    { id: `${id}-pro`, target: 'auto:smart', description: 'Prioriza los modelos más capaces, para tareas difíciles.' },
   ];
 }
 

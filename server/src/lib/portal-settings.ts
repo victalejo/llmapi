@@ -43,7 +43,7 @@ export function brandWord(publicName = getPublicModelName()): string {
 export function getPortalSettings(): PortalSettings {
   return {
     title: (read(KEYS.title) ?? '').trim() || brandWord(),
-    tagline: (read(KEYS.tagline) ?? '').trim() || 'One API for many AI models, compatible with the OpenAI, Anthropic, Gemini and Ollama clients you already use.',
+    tagline: (read(KEYS.tagline) ?? '').trim() || 'Una sola API para muchos modelos de IA, compatible con los clientes de OpenAI, Anthropic, Gemini y Ollama que ya usas.',
     plans: (read(KEYS.plans) ?? '').trim(),
     contact: (read(KEYS.contact) ?? '').trim(),
   };
