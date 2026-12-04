@@ -12,6 +12,7 @@ import { getSetting, getUnifiedApiKey } from '../db/index.js';
 import { buildModelListing } from '../services/model-listing.js';
 import { extractApiToken, timingSafeStringEqual } from './proxy.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
+import { injectIdentityPrompt } from '../lib/identity-prompt.js';
 import { runInboundChat, type InboundChatResult, type InboundChatWire } from '../lib/inbound-chat.js';
 import { runEmbeddings, embeddingsRetryAfterSec, EmbeddingsError } from '../services/embeddings.js';
 import { validateSession } from '../services/auth.js';
@@ -423,7 +424,7 @@ ollamaRouter.post('/api/chat', (req, res) => {
   const tools = ollamaTools(body.tools);
   return runInboundChat(req, res, {
     model,
-    messages: maybeInjectSystemDate(ollamaMessages(body.messages), { tools }),
+    messages: injectIdentityPrompt(maybeInjectSystemDate(ollamaMessages(body.messages), { tools })),
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,
@@ -544,7 +545,7 @@ ollamaRouter.post('/api/generate', (req, res) => {
   });
   return runInboundChat(req, res, {
     model,
-    messages: maybeInjectSystemDate(messages),
+    messages: injectIdentityPrompt(maybeInjectSystemDate(messages)),
     stream: body.stream !== false,
     maxTokens: ollamaMaxTokens(options?.num_predict),
     defaultMaxTokens: OLLAMA_DEFAULT_MAX_TOKENS,

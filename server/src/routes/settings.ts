@@ -39,6 +39,8 @@ import {
   setSystemDateMode,
 } from '../lib/system-date.js';
 import { isModelsReadyOnlyDefault, setModelsReadyOnlyDefault } from '../services/model-listing.js';
+import { getIdentityPrompt, MAX_IDENTITY_PROMPT_LENGTH, setIdentityPrompt } from '../lib/identity-prompt.js';
+import { getPublicModelName, PUBLIC_MODEL_NAME_PATTERN, setPublicModelName } from '../lib/model-mask.js';
 
 export const settingsRouter = Router();
 
@@ -123,6 +125,57 @@ settingsRouter.put('/system-date', (req: Request, res: Response) => {
     return;
   }
   res.json({ mode: setSystemDateMode(parsed.data.mode) });
+});
+
+// Gateway identity prompt: a system message put first in every chat request,
+// so every upstream model presents itself the same way. '' turns it off.
+const identityPromptSchema = z.object({
+  prompt: z.string().max(MAX_IDENTITY_PROMPT_LENGTH),
+}).strict();
+
+settingsRouter.get('/identity-prompt', (_req: Request, res: Response) => {
+  res.json({ prompt: getIdentityPrompt() });
+});
+
+settingsRouter.put('/identity-prompt', (req: Request, res: Response) => {
+  const parsed = identityPromptSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: {
+        message: `Invalid identity prompt: ${parsed.error.issues.map(error => error.message).join(', ')}`,
+        type: 'invalid_request_error',
+      },
+    });
+    return;
+  }
+  res.json({ prompt: setIdentityPrompt(parsed.data.prompt) });
+});
+
+// Public model name: inference responses name this model instead of the real
+// upstream model and provider (lib/model-mask.ts). '' turns it off.
+const publicModelNameSchema = z.object({
+  name: z.string().trim().refine(
+    v => v === '' || PUBLIC_MODEL_NAME_PATTERN.test(v),
+    'use 1-80 letters, digits, spaces, ".", "_", "-", ":" or "/"',
+  ),
+}).strict();
+
+settingsRouter.get('/public-model-name', (_req: Request, res: Response) => {
+  res.json({ name: getPublicModelName() });
+});
+
+settingsRouter.put('/public-model-name', (req: Request, res: Response) => {
+  const parsed = publicModelNameSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: {
+        message: `Invalid public model name: ${parsed.error.issues.map(error => error.message).join(', ')}`,
+        type: 'invalid_request_error',
+      },
+    });
+    return;
+  }
+  res.json({ name: setPublicModelName(parsed.data.name) });
 });
 
 settingsRouter.get('/compression', (_req: Request, res: Response) => {

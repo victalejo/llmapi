@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import toolCatalog from '@/data/agent-tools.json'
+import { agentSetupCommand } from '@/lib/agent-setup-command'
 
 interface KeyResponse {
   apiKey: string
@@ -73,10 +74,10 @@ function WebAgentsPage() {
         <p className="mt-0.5 max-w-prose text-xs text-muted-foreground">{t('agents.quickstart')}</p>
         <div className="mt-3 flex items-center gap-2 rounded-xl bg-muted/50 px-3 py-2">
           <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs">
-            npx freellmapi setup-claude --url {origin}
+            {agentSetupCommand(origin, 'setup-claude')}
           </code>
           <CopyButton
-            text={`npx freellmapi setup-claude --url ${origin}`}
+            text={agentSetupCommand(origin, 'setup-claude')}
             className="size-7 shrink-0"
             label={t('common.copy')}
           />
@@ -90,7 +91,7 @@ function WebAgentsPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {toolCatalog.map(tool => {
           const traffic = seen(tool.id)
-          const command = `npx freellmapi ${tool.command} --url ${origin}`
+          const command = agentSetupCommand(origin, tool.command)
           const endpoint = tool.baseUrlSupport === 'root' ? origin : `${origin}/v1`
           // The copied snippet is pasted into config files — keep it
           // locale-independent.

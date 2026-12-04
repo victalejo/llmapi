@@ -13,7 +13,7 @@
     "test": "npm run test:bootstrap && npm run test:hooks && npm run test -w server && npm run test -w cli && npm run test -w client --if-present",
     "test:bootstrap": "node --test scripts/dev-bootstrap.test.mjs",
     "test:hooks": "node --test .claude/hooks/contributing-check.test.mjs",
-    "build": "npm run build -w server && npm run build -w cli && npm run build -w client",
+    "build": "npm run build -w server && npm run build -w cli && npm run build -w client && npm run pack:cli",
     "lint": "npm run lint -w server && npm run lint -w cli",
     "build:server": "npm run build -w server",
     "test:migrations": "npm run test:migrations -w server",
@@ -26,7 +26,8 @@
     "db:migration:down": "npm run db:migration:down -w server",
     "db:migration:fresh": "npm run db:migration:fresh -w server",
     "db:migration:status": "npm run db:migration:status -w server",
-    "db:migration:create": "npm run db:migration:create -w server"
+    "db:migration:create": "npm run db:migration:create -w server",
+    "pack:cli": "node scripts/pack-cli.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

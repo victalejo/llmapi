@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useMemo, useCallback, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, CircleAlert, FileText, Globe, X } from 'lucide-react'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, getToken } from '@/lib/api'
 import { buildModelOptions } from '@/lib/model-groups'
 import type { Chain } from '@/components/chain-manager'
 import { Markdown } from '@/components/markdown'
@@ -884,6 +884,10 @@ export default function PlaygroundPage() {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (keyData?.apiKey) headers['Authorization'] = `Bearer ${keyData.apiKey}`
+      // The dashboard session lets the Playground see the real routed model even
+      // when a public model name hides it from API clients.
+      const dashboardToken = getToken()
+      if (dashboardToken) headers['X-Dashboard-Token'] = dashboardToken
       const base = import.meta.env.BASE_URL.replace(/\/$/, '')
 
       // Web search first, when it is on and there is a question to look up. A

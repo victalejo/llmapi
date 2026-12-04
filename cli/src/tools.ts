@@ -108,7 +108,7 @@ function codex(ctx: GenerateContext): Generation {
   const compact = Math.max(16_000, Math.floor(contextWindow(model) * 0.9));
   const providerTable = [
     '[model_providers.freellmapi]',
-    'name = "FreeLLMAPI"',
+    'name = "Victalejo"',
     `base_url = ${JSON.stringify(v1Url(ctx.url))}`,
     'wire_api = "responses"',
     'env_key = "FREELLMAPI_API_KEY"',
@@ -199,11 +199,11 @@ function continueDev(ctx: GenerateContext): Generation {
       format: 'yaml',
       content: [
         '# freellmapi:start',
-        'name: FreeLLMAPI',
+        'name: Victalejo',
         'version: 1.0.0',
         'schema: v1',
         'models:',
-        '  - name: FreeLLMAPI',
+        '  - name: Victalejo',
         '    provider: openai',
         `    model: ${yamlString(model.id)}`,
         `    apiBase: ${yamlString(v1Url(ctx.url))}`,
@@ -334,7 +334,7 @@ function opencode(ctx: GenerateContext): Generation {
           provider: {
             freellmapi: {
               npm: '@ai-sdk/openai-compatible',
-              name: 'FreeLLMAPI',
+              name: 'Victalejo',
               options: {
                 baseURL: v1Url(ctx.url),
                 apiKey: ctx.apiKey,
@@ -393,8 +393,8 @@ function goose(ctx: GenerateContext): Generation {
         value: {
           name: 'freellmapi',
           engine: 'openai',
-          display_name: 'FreeLLMAPI',
-          description: 'FreeLLMAPI OpenAI-compatible gateway',
+          display_name: 'Victalejo',
+          description: 'Victalejo OpenAI-compatible gateway',
           api_key_env: 'FREELLMAPI_API_KEY',
           base_url: v1Url(ctx.url),
           models,
@@ -618,7 +618,7 @@ function crush(ctx: GenerateContext): Generation {
         },
         providers: {
           freellmapi: {
-            name: 'FreeLLMAPI',
+            name: 'Victalejo',
             type: 'openai-compat',
             base_url: v1Url(ctx.url),
             api_key: '$FREELLMAPI_API_KEY',
@@ -667,7 +667,7 @@ function dsh(ctx: GenerateContext): Generation {
     'llm-pi-ai': {
       providers: {
         [route]: {
-          displayName: ctx.profile === 'default' ? 'FreeLLMAPI' : `FreeLLMAPI (${ctx.profile})`,
+          displayName: ctx.profile === 'default' ? 'Victalejo' : `Victalejo (${ctx.profile})`,
           apiKeyEnv: 'FREELLMAPI_API_KEY',
           api: 'openai-completions',
           baseURL: v1Url(ctx.url),
@@ -759,7 +759,7 @@ function mimo(ctx: GenerateContext): Generation {
         provider: {
           freellmapi: {
             npm: '@ai-sdk/openai-compatible',
-            name: 'FreeLLMAPI',
+            name: 'Victalejo',
             options: {
               baseURL: v1Url(ctx.url),
               apiKey: '{env:FREELLMAPI_API_KEY}',
@@ -907,7 +907,7 @@ function hermes(ctx: GenerateContext): Generation {
     : {
       providers: {
         [provider]: {
-          name: `FreeLLMAPI (${ctx.profile})`,
+          name: `Victalejo (${ctx.profile})`,
           api: v1Url(ctx.url),
           api_key: '${FREELLMAPI_API_KEY}',
           transport: 'chat_completions',
@@ -976,7 +976,7 @@ function pi(ctx: GenerateContext): Generation {
     value: {
       providers: {
         [provider]: {
-          name: ctx.profile === 'default' ? 'FreeLLMAPI' : `FreeLLMAPI (${ctx.profile})`,
+          name: ctx.profile === 'default' ? 'Victalejo' : `Victalejo (${ctx.profile})`,
           baseUrl: v1Url(ctx.url),
           api: 'openai-completions',
           apiKey: ctx.apiKey,
@@ -1046,7 +1046,7 @@ function reasonix(ctx: GenerateContext): Generation {
           ...(ctx.profile === 'default' ? [`default_model = ${JSON.stringify(`${provider}/${model.id}`)}`, ''] : []),
           '[[providers]]',
           `name = ${JSON.stringify(provider)}`,
-          `display_name = ${JSON.stringify(ctx.profile === 'default' ? 'FreeLLMAPI' : `FreeLLMAPI (${ctx.profile})`)}`,
+          `display_name = ${JSON.stringify(ctx.profile === 'default' ? 'Victalejo' : `Victalejo (${ctx.profile})`)}`,
           'kind = "openai"',
           `base_url = ${JSON.stringify(v1Url(ctx.url))}`,
           `models = [${models.map(id => JSON.stringify(id)).join(', ')}]`,
@@ -1120,7 +1120,7 @@ function zcode(ctx: GenerateContext): Generation {
             providerRules: [{
               providerId: provider,
               templateId: null,
-              providerName: ctx.profile === 'default' ? 'FreeLLMAPI' : `FreeLLMAPI (${ctx.profile})`,
+              providerName: ctx.profile === 'default' ? 'Victalejo' : `Victalejo (${ctx.profile})`,
               enabled: true,
               config: {
                 group: 'standard-personal',
@@ -1188,7 +1188,7 @@ function zero(ctx: GenerateContext): Generation {
       baseURL: v1Url(ctx.url),
       apiKey: ctx.apiKey,
       model: model.id,
-      description: ctx.profile === 'default' ? 'FreeLLMAPI' : `FreeLLMAPI (${ctx.profile})`,
+      description: ctx.profile === 'default' ? 'Victalejo' : `Victalejo (${ctx.profile})`,
     }],
   };
   return {
@@ -1236,9 +1236,9 @@ function dyad(ctx: GenerateContext): Generation {
     notes: [
       'In Dyad open Settings → AI Providers → Add custom provider and enter:',
       'Provider ID: freellmapi',
-      'Display Name: FreeLLMAPI',
+      'Display Name: Victalejo',
       `API Base URL: ${v1Url(ctx.url)}`,
-      `Open the FreeLLMAPI provider, choose Setup API Key, and paste: ${ctx.apiKey || '<unified-key>'}`,
+      `Open the Victalejo provider, choose Setup API Key, and paste: ${ctx.apiKey || '<unified-key>'}`,
       `Under Models choose Add Custom Model with Model ID ${model.id} (or Import Models to pick from the live list).`,
       'Max Output Tokens and Context Window can stay empty. Then pick the model in the chat model picker.',
     ],

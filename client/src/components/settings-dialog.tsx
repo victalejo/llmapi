@@ -27,6 +27,8 @@ import { SUPPORTED_LOCALES, type Locale, useI18n } from '@/i18n'
 import { type Theme, useTheme } from '@/theme-context'
 import { apiFetch } from '@/lib/api'
 import { useDesktopLoginItem } from '@/lib/desktop-login-item'
+import { IdentityPromptSetting } from './identity-prompt-setting'
+import { PublicModelNameSetting } from './public-model-name-setting'
 
 // Small info affordance used next to labels a first-time user can't be expected
 // to understand. It's a real <button> so it reaches the tooltip by keyboard
@@ -637,6 +639,12 @@ function GeneralSection({ open }: { open: boolean }) {
           />
         )}
       />
+      <Row label={t('settings.identityPrompt')} hint={t('settings.identityPromptHelp')}>
+        <IdentityPromptSetting open={open} />
+      </Row>
+      <Row label={t('settings.publicModelName')} hint={t('settings.publicModelNameHelp')}>
+        <PublicModelNameSetting open={open} />
+      </Row>
       <Row
         label={t('settings.readyOnlyModels')}
         hint={t('settings.readyOnlyModelsHelp')}

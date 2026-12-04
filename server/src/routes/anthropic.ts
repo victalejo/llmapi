@@ -13,6 +13,7 @@ import { routeRequest, resolveModelGroupCandidates, resolveRoutingChain, resolve
 import { getDb, getSetting } from '../db/index.js';
 import { resolveAuth, prependSystemPrompt, invalidApiKeyMessage, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
+import { injectIdentityPrompt } from '../lib/identity-prompt.js';
 import { contentToString, estimateInputTokens } from '../lib/content.js';
 import { checkVisionCapacity } from '../lib/vision-gate.js';
 import { routeOutputBudget } from '../lib/output-cap.js';
@@ -684,6 +685,8 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   // turn follows it and cannot override it. Neutral no-op for the unified key
   // and for profiles without a prompt.
   messages = prependSystemPrompt(messages, auth.systemPrompt);
+  // Gateway identity prompt: first of all, ahead of the profile prompt.
+  messages = injectIdentityPrompt(messages);
 
   const estimatedInputTokens = estimateInputTokens(messages, tools);
   const imageCount = messages.reduce((n, m) =>

@@ -5,6 +5,7 @@ import { buildModelListing, type NormalizedModel } from '../services/model-listi
 import { extractApiToken } from './proxy.js';
 import { resolveAuth, prependSystemPrompt, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
+import { injectIdentityPrompt } from '../lib/identity-prompt.js';
 import { runInboundChat, type InboundChatWire } from '../lib/inbound-chat.js';
 import {
   effortFromGeminiThinking,
@@ -253,10 +254,10 @@ async function handleGenerate(req: Request, res: Response, stream: boolean): Pro
     model: resolveGeminiModel(model),
     // Opt-in system date (#1931) + server-enforced system prompt (#411):
     // enforced prompt FIRST so the caller's systemInstruction follows it.
-    messages: prependSystemPrompt(
+    messages: injectIdentityPrompt(prependSystemPrompt(
       maybeInjectSystemDate(geminiContentsToMessages(body), { tools }),
       auth.systemPrompt,
-    ),
+    )),
     stream,
     // Gemini CLI never sends maxOutputTokens; the shared 1024-token default
     // would truncate every response, so match Gemini's own model default.
