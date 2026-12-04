@@ -257,6 +257,27 @@ describe('review hardening', () => {
     expect(res.status).toBeLessThan(500);
   });
 
+  it('applies to case and trailing-slash variants of a path', async () => {
+    const key = createClientKey({ daily_request_cap: 1 });
+    recordUsage(clientIdOf(key), 1, 10);
+    const upper = await call('POST', '/V1/Chat/Completions', key, chat('victalejo-v1'));
+    expect(upper.status).toBe(429);
+    const slash = await call('POST', '/v1/chat/completions/', key, chat('victalejo-v1'));
+    expect(slash.status).toBe(429);
+    const listed = await call('GET', '/V1/Models/', unifiedKey);
+    expect(listed.body.data.map((m: any) => m.id)).toEqual(['victalejo-v1', 'victalejo-v1-rapido', 'victalejo-v1-pro']);
+  });
+
+  it('treats a multipart body as unreadable whatever its parameters say', async () => {
+    const key = createClientKey({ allowed_models: JSON.stringify(['victalejo-v1-rapido']) });
+    const res = await origFetch(`${baseUrl}/v1/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'content-type': 'multipart/form-data; boundary=x; x=json' },
+      body: '--x--',
+    });
+    expect(res.status).toBe(403);
+  });
+
   it('counts requests still in flight against a request cap', async () => {
     const key = createClientKey({ daily_request_cap: 1 });
     let release!: () => void;

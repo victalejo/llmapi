@@ -35,11 +35,15 @@ import { validateUrlToken } from '../services/url-tokens.js';
 
 // /v1/t/<token>/... is the same API for clients that cannot set headers; the
 // token in the path stands in for the unified key (routes/url-tokens.ts).
-const URL_TOKEN_PATH = /^\/v1\/t\/([^/]+)(\/.*)?$/;
+const URL_TOKEN_PATH = /^\/v1\/t\/([^/]+)(\/.*)?$/i;
 
 const OLLAMA_PATHS: ReadonlySet<string> = new Set(['/api/chat', '/api/generate', '/api/embed', '/api/embeddings', '/api/show']);
-const GEMINI_MODEL_PATH = /^\/v1beta\/models\/(.+?)(:[A-Za-z]+)?$/;
-const OPENAI_MODEL_RETRIEVE = /^\/v1\/models\/(.+)$/;
+// Express matches routes case-insensitively and ignores a trailing slash, so
+// every path test here does too (see apiPath / surfacePath): otherwise
+// /V1/chat/completions or /v1/models/ would reach a route while skipping this
+// stage.
+const GEMINI_MODEL_PATH = /^\/v1beta\/models\/(.+?)(:[A-Za-z]+)?$/i;
+const OPENAI_MODEL_RETRIEVE = /^\/v1\/models\/(.+)$/i;
 
 type Caller =
   | { kind: 'none' }
@@ -68,8 +72,23 @@ function safeDecode(text: string): string {
 
 /** The request path with a /v1/t/<token> prefix folded back to /v1. */
 function apiPath(req: Request): string {
-  const match = URL_TOKEN_PATH.exec(req.path);
-  return match ? `/v1${match[2] ?? ''}` : req.path;
+  const path = req.path.length > 1 ? req.path.replace(/\/+$/, '') : req.path;
+  const match = URL_TOKEN_PATH.exec(path);
+  return match ? `/v1${match[2] ?? ''}` : path;
+}
+
+/** apiPath, lower-cased: the form every surface/listing comparison uses. */
+function surfacePath(req: Request): string {
+  return apiPath(req).toLowerCase();
+}
+
+/** Replace the model id segment `raw` that follows /models/ in req.url. */
+function replaceModelSegment(req: Request, raw: string, next: string): void {
+  const needle = `/models/${raw}`.toLowerCase();
+  const at = req.url.toLowerCase().indexOf(needle);
+  if (at < 0) return;
+  const start = at + '/models/'.length;
+  req.url = req.url.slice(0, start) + next + req.url.slice(start + raw.length);
 }
 
 function urlTokenOf(req: Request): string | undefined {
@@ -91,7 +110,7 @@ function tokenOf(req: Request): string | undefined {
   if (bearer) return bearer;
   const header = headerValue(req.headers['x-api-key']) ?? headerValue(req.headers['x-goog-api-key']);
   if (header) return header;
-  const query = req.path.startsWith('/v1beta/') && typeof req.query.key === 'string' ? req.query.key.trim() : '';
+  const query = surfacePath(req).startsWith('/v1beta/') && typeof req.query.key === 'string' ? req.query.key.trim() : '';
   return query || undefined;
 }
 
@@ -128,19 +147,23 @@ interface ModelSlot {
 function hasUnreadableBody(req: Request): boolean {
   if (req.method !== 'POST') return false;
   const type = String(req.headers['content-type'] ?? '');
-  return type !== '' && !/json/i.test(type);
+  if (type === '') return false;
+  // The media type alone, without parameters: "multipart/form-data; x=json"
+  // is multipart, not JSON.
+  const media = type.split(';')[0].trim().toLowerCase();
+  return !(media === 'application/json' || media.endsWith('+json'));
 }
 
 function modelSlot(req: Request): ModelSlot | null {
   const path = apiPath(req);
   if (req.method === 'POST' && req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
     const body = req.body as Record<string, unknown>;
-    const gemini = path.startsWith('/v1beta/') ? GEMINI_MODEL_PATH.exec(path) : null;
+    const gemini = path.toLowerCase().startsWith('/v1beta/') ? GEMINI_MODEL_PATH.exec(path) : null;
     if (gemini) {
-      const current = safeDecode(gemini[1]).replace(/^models\//, '');
+      const current = safeDecode(gemini[1]).replace(/^models\//i, '');
       return {
         model: current,
-        replace: next => { req.url = req.url.replace(`/models/${gemini[1]}`, `/models/${next}`); },
+        replace: next => replaceModelSegment(req, gemini[1], next),
       };
     }
     const model = typeof body.model === 'string' ? body.model : null;
@@ -219,7 +242,7 @@ export function brandListing(body: unknown, brands: BrandModel[], publicName: st
 }
 
 function isListing(req: Request): boolean {
-  const path = apiPath(req);
+  const path = surfacePath(req);
   return req.method === 'GET' && (
     path === '/v1/models' || path === '/v1/codex/models' || path === '/v1beta/models' || path === '/api/tags'
   );
@@ -228,11 +251,12 @@ function isListing(req: Request): boolean {
 function retrieveTarget(req: Request): { id: string; rewrite: (to: string) => void } | null {
   if (req.method !== 'GET') return null;
   const path = apiPath(req);
-  const match = OPENAI_MODEL_RETRIEVE.exec(path) ?? (path.startsWith('/v1beta/models/') ? GEMINI_MODEL_PATH.exec(path) : null);
-  if (!match || path === '/v1/models' || path.startsWith('/v1/codex/')) return null;
+  const lower = path.toLowerCase();
+  const match = OPENAI_MODEL_RETRIEVE.exec(path) ?? (lower.startsWith('/v1beta/models/') ? GEMINI_MODEL_PATH.exec(path) : null);
+  if (!match || lower === '/v1/models' || lower.startsWith('/v1/codex/')) return null;
   const raw = match[1];
-  const id = safeDecode(raw).replace(/^models\//, '');
-  return { id, rewrite: to => { req.url = req.url.replace(`/models/${raw}`, `/models/${to}`); } };
+  const id = safeDecode(raw).replace(/^models\//i, '');
+  return { id, rewrite: to => replaceModelSegment(req, raw, to) };
 }
 
 function serveBrandCatalog(req: Request, res: Response, caller: Caller, publicName: string): 'handled' | 'continue' {
@@ -297,8 +321,7 @@ export function inFlightCount(id: number): number {
 }
 
 export function gatewayPolicyMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const path = apiPath(req);
-  if (!isPolicySurface(path)) {
+  if (!isPolicySurface(surfacePath(req))) {
     next();
     return;
   }
