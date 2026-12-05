@@ -6,6 +6,7 @@ import {
   defaultBrandModels,
   findBrandModel,
   getBrandModels,
+  MAX_BRAND_SYSTEM_PROMPT_LENGTH,
   setBrandModels,
 } from '../../lib/brand-models.js';
 import { setPublicModelName } from '../../lib/model-mask.js';
@@ -59,6 +60,21 @@ describe('brand models', () => {
     expect(() => setBrandModels([{ id: 'ok', target: ' ', description: '' }])).toThrow(BrandModelsError);
     expect(setBrandModels([{ id: ' vic ', target: ' auto:fast ', description: ' d ' }])).toEqual([{ id: 'vic', target: 'auto:fast', description: 'd' }]);
     expect(getBrandModels()).toEqual([{ id: 'vic', target: 'auto:fast', description: 'd' }]);
+  });
+
+  it('keeps an optional persona prompt, trimmed, and drops a blank one', () => {
+    const saved = setBrandModels([
+      { id: 'vic-profe', target: 'auto', description: '', systemPrompt: '  Eres un profesor paciente.  ' },
+      { id: 'vic', target: 'auto', description: '', systemPrompt: '   ' },
+    ]);
+    expect(saved[0]).toEqual({ id: 'vic-profe', target: 'auto', description: '', systemPrompt: 'Eres un profesor paciente.' });
+    expect(saved[1]).toEqual({ id: 'vic', target: 'auto', description: '' });
+    expect(findBrandModel('vic-profe')?.systemPrompt).toBe('Eres un profesor paciente.');
+  });
+
+  it('refuses a persona prompt that is too long', () => {
+    expect(() => setBrandModels([{ id: 'vic', target: 'auto', description: '', systemPrompt: 'x'.repeat(MAX_BRAND_SYSTEM_PROMPT_LENGTH + 1) }]))
+      .toThrow(BrandModelsError);
   });
 });
 

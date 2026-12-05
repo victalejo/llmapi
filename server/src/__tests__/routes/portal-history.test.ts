@@ -100,6 +100,18 @@ describe('portal page', () => {
     expect(html).not.toMatch(/<script>/);
   });
 
+  it('loads the script by content hash so a deploy never runs a stale cached copy', async () => {
+    const html = await (await origFetch(`${baseUrl}/portal`)).text();
+    const src = /<script src="(\/portal\/portal\.js\?v=[0-9a-f]{12})"><\/script>/.exec(html)?.[1];
+    expect(src).toBeDefined();
+    const pinned = await origFetch(`${baseUrl}${src}`);
+    expect(pinned.headers.get('cache-control')).toContain('immutable');
+    const bare = await origFetch(`${baseUrl}/portal/portal.js`);
+    expect(bare.headers.get('cache-control')).toBe('no-cache');
+    const stale = await origFetch(`${baseUrl}/portal/portal.js?v=000000000000`);
+    expect(stale.headers.get('cache-control')).toBe('no-cache');
+  });
+
   it('serves a script that parses', async () => {
     const res = await origFetch(`${baseUrl}/portal/portal.js`);
     expect(res.headers.get('content-type')).toMatch(/javascript/);

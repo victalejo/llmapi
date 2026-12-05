@@ -18,6 +18,9 @@ export interface ClientContext {
    *  catalog id), before any brand rewrite. Set by the gateway policy and
    *  written to requests.client_model for the client portal's history. */
   clientModel?: string;
+  /** The persona prompt of the brand model the caller asked for, set by the
+   *  gateway policy and added by injectIdentityPrompt. Unset = no persona. */
+  personaPrompt?: string;
 }
 
 // Request-scoped caller identity, readable from anywhere below the middleware
@@ -84,4 +87,16 @@ export function setRequestClientModel(model: string | null | undefined): void {
   if (!store) return;
   const value = (model ?? '').trim();
   store.clientModel = value ? value.slice(0, MAX_CLIENT_MODEL_LENGTH) : 'auto';
+}
+
+/** Record the persona prompt of the brand model this request named. No-op
+ *  outside a request. */
+export function setRequestPersonaPrompt(prompt: string | undefined): void {
+  const store = storage.getStore();
+  if (store) store.personaPrompt = prompt?.trim() || undefined;
+}
+
+/** The persona prompt recorded for this request, or '' for none. */
+export function getRequestPersonaPrompt(): string {
+  return storage.getStore()?.personaPrompt ?? '';
 }

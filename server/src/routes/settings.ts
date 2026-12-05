@@ -47,6 +47,7 @@ import {
   getBrandModels,
   hasCustomBrandModels,
   MAX_BRAND_DESCRIPTION_LENGTH,
+  MAX_BRAND_SYSTEM_PROMPT_LENGTH,
   MAX_BRAND_MODELS,
   MAX_BRAND_TARGET_LENGTH,
   resetBrandModels,
@@ -197,6 +198,7 @@ const brandModelsSchema = z.object({
     id: z.string().trim().regex(BRAND_MODEL_ID_PATTERN),
     target: z.string().trim().min(1).max(MAX_BRAND_TARGET_LENGTH),
     description: z.string().max(MAX_BRAND_DESCRIPTION_LENGTH).optional().default(''),
+    systemPrompt: z.string().max(MAX_BRAND_SYSTEM_PROMPT_LENGTH).optional(),
   })).max(MAX_BRAND_MODELS),
 });
 

@@ -1,5 +1,6 @@
 import type { ChatMessage } from '@freellmapi/shared/types.js';
 import { getSetting, setSetting } from '../db/index.js';
+import { getRequestPersonaPrompt } from './client-context.js';
 
 // Gateway-wide identity prompt. When set, every chat request that reaches a
 // model through this gateway (OpenAI, Responses, Anthropic, Gemini and Ollama
@@ -51,11 +52,23 @@ export function identityReminder(prompt: string): string {
  * conversation's last user message (see identityReminder). The reminder is
  * skipped when the conversation ends on anything else (a tool result, an
  * assistant prefill), where no question about identity is pending.
+ *
+ * A persona prompt (the brand model's systemPrompt, read from the request
+ * context by default) goes right after the identity, so a persona can shape
+ * the tone but not replace who the model says it is.
  */
-export function injectIdentityPrompt(messages: ChatMessage[], prompt: string = getIdentityPrompt()): ChatMessage[] {
-  if (prompt.length === 0) return messages;
-  const identity: ChatMessage = { role: 'system', content: prompt };
+export function injectIdentityPrompt(
+  messages: ChatMessage[],
+  prompt: string = getIdentityPrompt(),
+  persona: string = getRequestPersonaPrompt(),
+): ChatMessage[] {
+  const personaText = persona.trim();
+  const head: ChatMessage[] = [
+    ...(prompt.length > 0 ? [{ role: 'system' as const, content: prompt }] : []),
+    ...(personaText.length > 0 ? [{ role: 'system' as const, content: personaText }] : []),
+  ];
+  if (head.length === 0) return messages;
   const endsOnUser = messages.length > 0 && messages[messages.length - 1].role === 'user';
-  if (!endsOnUser) return [identity, ...messages];
-  return [identity, ...messages, { role: 'system', content: identityReminder(prompt) }];
+  if (prompt.length === 0 || !endsOnUser) return [...head, ...messages];
+  return [...head, ...messages, { role: 'system', content: identityReminder(prompt) }];
 }
