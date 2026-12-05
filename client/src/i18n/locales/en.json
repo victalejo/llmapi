@@ -214,6 +214,7 @@
     "brandModelsId": "Model id",
     "brandModelsTarget": "Routes to",
     "brandModelsDescription": "Description shown to clients",
+    "brandModelsPersona": "Persona (optional): system prompt for this model, e.g. \"You explain like a patient teacher.\"",
     "brandModelsAdd": "Add model",
     "brandModelsReset": "Restore defaults",
     "brandModelsEmpty": "No brand models. Set a public model name to get the defaults.",

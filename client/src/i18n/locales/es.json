@@ -214,6 +214,7 @@
     "brandModelsId": "Id del modelo",
     "brandModelsTarget": "Se enruta a",
     "brandModelsDescription": "Descripción que ven los clientes",
+    "brandModelsPersona": "Personaje (opcional): prompt de sistema de este modelo, p. ej. \"Explicas como un profesor paciente.\"",
     "brandModelsAdd": "Añadir modelo",
     "brandModelsReset": "Restaurar los predeterminados",
     "brandModelsEmpty": "No hay modelos de marca. Define un nombre público de modelo para tener los predeterminados.",

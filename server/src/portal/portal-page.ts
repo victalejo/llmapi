@@ -138,6 +138,7 @@ function renderLanding(settings: PortalSettings, models: PortalModel[]): string 
           <p class="lead">${escapeHtml(settings.tagline)}</p>
           <div class="row">
             <a class="btn primary" href="#cuenta">Entrar a mi cuenta</a>
+            <a class="btn" href="/chat">Abrir el chat</a>
             <a class="btn" href="#empezar">Cómo conectarse</a>
             <a class="btn ghost" href="/v1/docs">Referencia de la API →</a>
           </div>
@@ -317,6 +318,7 @@ export function renderPortalPage(settings: PortalSettings, models: PortalModel[]
   <header class="top"><div class="wrap">
     <a class="brand" href="/portal#inicio"><span class="logo">${initial}</span>${title}</a>
     <nav class="links">
+      <a class="opt" href="/chat">Chat</a>
       <a class="opt" href="/portal#modelos">Modelos</a>
       <a class="opt" href="/portal#empezar">Empezar</a>
       ${settings.plans ? '<a class="opt" href="/portal#planes">Planes</a>' : ''}

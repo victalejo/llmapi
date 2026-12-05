@@ -98,6 +98,7 @@ describe('portal page', () => {
     expect(html).toContain('data-template="curl {ORIGIN}/v1/chat/completions');
     expect(html).toContain('data-default-model="victalejo-v1"');
     expect(html).not.toMatch(/<script>/);
+    expect(html).toContain('href="/chat"');
   });
 
   it('loads the script by content hash so a deploy never runs a stale cached copy', async () => {

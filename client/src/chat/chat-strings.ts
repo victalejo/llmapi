@@ -1,0 +1,32 @@
+// Copy of the end-user chat. Spanish only: the chat is the gateway's own
+// product for its users, not part of the multilingual dashboard.
+
+export const S = {
+  loginTitle: 'Entra a tu chat',
+  loginHint: 'Pega tu clave de acceso (empieza por vic_). Te la da quien administra el servicio.',
+  loginPlaceholder: 'vic_…',
+  loginButton: 'Entrar',
+  loginChecking: 'Comprobando…',
+  loginInvalid: 'Esa clave no es válida o está desactivada.',
+  loginError: 'No se pudo conectar. Inténtalo de nuevo.',
+  newChat: 'Nuevo chat',
+  untitled: 'Conversación sin título',
+  rename: 'Renombrar',
+  delete: 'Eliminar',
+  confirmDelete: '¿Eliminar?',
+  yes: 'Sí',
+  no: 'No',
+  logout: 'Salir',
+  emptyGreeting: (name: string) => `Hola, ${name}. ¿En qué te ayudo?`,
+  composerPlaceholder: 'Escribe un mensaje…',
+  send: 'Enviar',
+  stop: 'Detener',
+  regenerate: 'Regenerar',
+  copy: 'Copiar',
+  model: 'Modelo',
+  persona: 'Personaje',
+  openMenu: 'Abrir conversaciones',
+  closeMenu: 'Cerrar conversaciones',
+  loadError: 'No se pudo cargar la conversación.',
+  disclaimer: 'Las respuestas pueden contener errores. Verifica lo importante.',
+} as const

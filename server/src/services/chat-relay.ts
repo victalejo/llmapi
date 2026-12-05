@@ -28,6 +28,7 @@ export type RelayResult =
   | { ok: false; message: string; partial: string; aborted: boolean };
 
 const GENERIC_ERROR = 'No se pudo obtener una respuesta. Inténtalo de nuevo.';
+const CUT_OFF_ERROR = 'La respuesta se cortó antes de terminar. Puedes regenerarla.';
 
 function errorMessageOf(body: unknown): string | null {
   if (!body || typeof body !== 'object') return null;
@@ -38,6 +39,12 @@ function errorMessageOf(body: unknown): string | null {
     if (typeof message === 'string' && message.trim()) return message;
   }
   return null;
+}
+
+function finishReasonOf(chunk: unknown): string | null {
+  const choices = (chunk as { choices?: Array<{ finish_reason?: unknown }> }).choices;
+  const reason = choices?.[0]?.finish_reason;
+  return typeof reason === 'string' ? reason : null;
 }
 
 function deltaOf(chunk: unknown): string {
@@ -58,6 +65,8 @@ async function readStream(res: Response, acc: Accumulator, onDelta: (text: strin
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  // A stream that ends without [DONE] or a finish_reason was cut off upstream.
+  let finished = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -68,6 +77,7 @@ async function readStream(res: Response, acc: Accumulator, onDelta: (text: strin
       const line = raw.trim();
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
+      if (data === '[DONE]') finished = true;
       if (data === '' || data === '[DONE]') continue;
       let chunk: unknown;
       try {
@@ -82,8 +92,10 @@ async function readStream(res: Response, acc: Accumulator, onDelta: (text: strin
         acc.content += text;
         onDelta(text);
       }
+      if (finishReasonOf(chunk)) finished = true;
     }
   }
+  if (!finished) return { ok: false, message: CUT_OFF_ERROR, partial: acc.content, aborted: false };
   return { ok: true, content: acc.content };
 }
 

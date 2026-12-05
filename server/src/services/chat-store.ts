@@ -10,6 +10,9 @@ export const MAX_TITLE_LENGTH = 200;
 export const MAX_MODEL_LENGTH = 200;
 /** Messages sent to the model per turn; older ones stay stored but unsent. */
 export const DEFAULT_HISTORY_MESSAGES = 40;
+/** Storage caps per key and per conversation, so one key cannot grow the DB without bound. */
+export const MAX_CONVERSATIONS_PER_KEY = 500;
+export const MAX_MESSAGES_PER_CONVERSATION = 1000;
 
 export type ChatRole = 'user' | 'assistant';
 
@@ -156,6 +159,22 @@ export function appendMessage(conversationId: number, message: NewMessage, now =
   return toMessage(row);
 }
 
+export function countConversations(owner: number): number {
+  return (getDb().prepare('SELECT COUNT(*) AS n FROM chat_conversations WHERE owner_key_id = ?').get(owner) as { n: number }).n;
+}
+
+export function countMessages(conversationId: number): number {
+  return (getDb().prepare('SELECT COUNT(*) AS n FROM chat_messages WHERE conversation_id = ?').get(conversationId) as { n: number }).n;
+}
+
+/** Id of the conversation's last user message, or null when it has none. */
+export function lastUserMessageId(conversationId: number): number | null {
+  const row = getDb().prepare(
+    "SELECT MAX(id) AS id FROM chat_messages WHERE conversation_id = ? AND role = 'user'",
+  ).get(conversationId) as { id: number | null };
+  return row.id;
+}
+
 /** Remove the assistant messages at the end of a conversation (regenerate). */
 export function dropTrailingAssistant(conversationId: number): number {
   const messages = messagesOf(conversationId);
@@ -167,10 +186,20 @@ export function dropTrailingAssistant(conversationId: number): number {
   return trailing.length;
 }
 
-/** The conversation as the model sees it: no error bubbles, newest N messages. */
-export function historyForModel(conversationId: number, maxMessages = DEFAULT_HISTORY_MESSAGES): ChatMessage[] {
-  return messagesOf(conversationId)
-    .filter(m => !m.isError && m.content.length > 0)
-    .slice(-maxMessages)
-    .map(m => ({ role: m.role, content: m.content }));
+/**
+ * The conversation as the model sees it: no error bubbles, newest N messages,
+ * optionally only up to message `uptoId` (a regenerate answers the last user
+ * message while the old answer is still stored).
+ */
+export function historyForModel(
+  conversationId: number,
+  maxMessages = DEFAULT_HISTORY_MESSAGES,
+  uptoId: number | null = null,
+): ChatMessage[] {
+  const rows = getDb().prepare(`
+    SELECT role, content FROM chat_messages
+    WHERE conversation_id = ? AND is_error = 0 AND content <> '' AND id <= ?
+    ORDER BY id DESC LIMIT ?
+  `).all(conversationId, uptoId ?? Number.MAX_SAFE_INTEGER, maxMessages) as Array<{ role: ChatRole; content: string }>;
+  return rows.reverse().map(m => ({ role: m.role, content: m.content }));
 }

@@ -1,0 +1,173 @@
+// Client of the end-user chat API (server: routes/chat.ts). Authenticates with
+// the user's own gateway key, kept in localStorage so friends stay signed in.
+
+export const CHAT_KEY_STORAGE = 'chat.apiKey'
+const PORTAL_KEY_STORAGE = 'portal_key'
+
+export interface ChatModel {
+  id: string
+  description: string
+  persona: boolean
+}
+
+export interface ChatMe {
+  name: string
+  brand: string
+  models: ChatModel[]
+}
+
+export interface StoredMessage {
+  id: number
+  role: 'user' | 'assistant'
+  content: string
+  model: string | null
+  isError: boolean
+  createdAt: number
+}
+
+export interface ConversationSummary {
+  id: number
+  title: string
+  model: string | null
+  createdAt: number
+  updatedAt: number
+}
+
+export interface Conversation extends ConversationSummary {
+  messages: StoredMessage[]
+}
+
+export class ChatApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function readStoredKey(): string {
+  try {
+    return window.localStorage.getItem(CHAT_KEY_STORAGE)
+      || window.sessionStorage.getItem(PORTAL_KEY_STORAGE)
+      || ''
+  } catch {
+    return ''
+  }
+}
+
+export function storeKey(key: string): void {
+  try {
+    if (key) window.localStorage.setItem(CHAT_KEY_STORAGE, key)
+    else window.localStorage.removeItem(CHAT_KEY_STORAGE)
+  } catch {
+    // Storage blocked: the key still works for this page load.
+  }
+}
+
+async function errorOf(res: Response): Promise<ChatApiError> {
+  const body = await res.json().catch(() => null) as { error?: { message?: string } } | null
+  return new ChatApiError(res.status, body?.error?.message ?? `Error ${res.status}`)
+}
+
+async function request<T>(key: string, method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/chat/api${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${key}`,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!res.ok) throw await errorOf(res)
+  if (res.status === 204) return undefined as T
+  return res.json() as Promise<T>
+}
+
+/** The product name, readable without a key (sign-in screen). */
+export async function fetchBrand(): Promise<string | null> {
+  try {
+    const res = await fetch('/chat/api/brand')
+    if (!res.ok) return null
+    const body = await res.json() as { brand?: unknown }
+    return typeof body.brand === 'string' && body.brand ? body.brand : null
+  } catch {
+    return null
+  }
+}
+
+export const chatApi = {
+  me: (key: string) => request<ChatMe>(key, 'GET', '/me'),
+  list: (key: string) => request<{ conversations: ConversationSummary[] }>(key, 'GET', '/conversations'),
+  get: (key: string, id: number) => request<Conversation>(key, 'GET', `/conversations/${id}`),
+  create: (key: string, model: string | null) => request<Conversation>(key, 'POST', '/conversations', { model }),
+  rename: (key: string, id: number, title: string) => request<Conversation>(key, 'PATCH', `/conversations/${id}`, { title }),
+  remove: (key: string, id: number) => request<void>(key, 'DELETE', `/conversations/${id}`),
+}
+
+export type StreamEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'done'; message: StoredMessage }
+  | { type: 'error'; message: string }
+  | { type: 'title'; title: string }
+
+/**
+ * Splits an SSE buffer into complete events and the unfinished tail. Pure, so
+ * it is tested without a network.
+ */
+export function parseSseBuffer(buffer: string): { events: StreamEvent[]; rest: string } {
+  const blocks = buffer.split('\n\n')
+  const rest = blocks.pop() ?? ''
+  const events: StreamEvent[] = []
+  for (const block of blocks) {
+    const name = /^event: (.+)$/m.exec(block)?.[1]?.trim()
+    const raw = /^data: (.+)$/m.exec(block)?.[1]
+    if (!name || !raw) continue
+    let data: Record<string, unknown>
+    try {
+      data = JSON.parse(raw) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (name === 'delta' && typeof data.text === 'string') events.push({ type: 'delta', text: data.text })
+    else if (name === 'done' && data.message) events.push({ type: 'done', message: data.message as StoredMessage })
+    else if (name === 'error' && typeof data.message === 'string') events.push({ type: 'error', message: data.message })
+    else if (name === 'title' && typeof data.title === 'string') events.push({ type: 'title', title: data.title })
+  }
+  return { events, rest }
+}
+
+interface StreamOptions {
+  key: string
+  conversationId: number
+  /** Message to send; omit to regenerate the last answer. */
+  content?: string
+  model?: string | null
+  signal: AbortSignal
+  onEvent: (event: StreamEvent) => void
+}
+
+export async function streamReply(opts: StreamOptions): Promise<void> {
+  const path = opts.content === undefined
+    ? `/conversations/${opts.conversationId}/regenerate`
+    : `/conversations/${opts.conversationId}/messages`
+  const res = await fetch(`/chat/api${path}`, {
+    method: 'POST',
+    signal: opts.signal,
+    headers: { Authorization: `Bearer ${opts.key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(opts.content === undefined ? { model: opts.model } : { content: opts.content, model: opts.model }),
+  })
+  if (!res.ok || !res.body) throw await errorOf(res)
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const parsed = parseSseBuffer(buffer)
+    buffer = parsed.rest
+    parsed.events.forEach(opts.onEvent)
+  }
+  parseSseBuffer(`${buffer}\n\n`).events.forEach(opts.onEvent)
+}
