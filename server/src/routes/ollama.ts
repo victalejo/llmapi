@@ -16,6 +16,7 @@ import { injectIdentityPrompt } from '../lib/identity-prompt.js';
 import { runInboundChat, type InboundChatResult, type InboundChatWire } from '../lib/inbound-chat.js';
 import { runEmbeddings, embeddingsRetryAfterSec, EmbeddingsError } from '../services/embeddings.js';
 import { validateSession } from '../services/auth.js';
+import { productSlug } from '../lib/product-name.js';
 
 export const ollamaRouter = Router();
 
@@ -88,7 +89,7 @@ function ollamaModel(model: ReturnType<typeof buildModelListing>['models'][numbe
     digest: '',
     details: {
       parent_model: '',
-      format: 'freellmapi',
+      format: productSlug(),
       family: model.ownedBy,
       families: [model.ownedBy],
       parameter_size: 'remote',
@@ -110,9 +111,9 @@ ollamaRouter.get('/api/tags', (req, res) => {
     digest: '',
     details: {
       parent_model: '',
-      format: 'freellmapi',
-      family: 'freellmapi',
-      families: ['freellmapi'],
+      format: productSlug(),
+      family: productSlug(),
+      families: [productSlug()],
       parameter_size: 'remote',
       quantization_level: 'remote',
     },
@@ -148,14 +149,14 @@ ollamaRouter.post('/api/show', (req, res) => {
       template: '{{ .Prompt }}',
       details: {
         parent_model: '',
-        format: 'freellmapi',
-        family: 'freellmapi',
-        families: ['freellmapi'],
+        format: productSlug(),
+        family: productSlug(),
+        families: [productSlug()],
         parameter_size: 'remote',
         quantization_level: 'remote',
       },
       model_info: {
-        'general.architecture': 'freellmapi',
+        'general.architecture': productSlug(),
         'general.context_length': autoContextWindow ?? 128000,
       },
       capabilities: ['completion', 'tools'],

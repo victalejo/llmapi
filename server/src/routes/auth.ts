@@ -32,6 +32,7 @@ import {
 import { setupCodeMatches, clearSetupCode } from '../lib/setup-code.js';
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { generateResetCode, resetCodeMatches, clearResetCode } from '../lib/reset-code.js';
+import { productName } from '../lib/product-name.js';
 
 export const authRouter = Router();
 
@@ -216,6 +217,8 @@ authRouter.get('/status', (req: Request, res: Response) => {
   const session = validateSession(bearer(req));
   const oidc = getPublicOidcStatus();
   res.json({
+    // Public anyway (the portal shows it); the dashboard uses it in its texts.
+    brand: productName(),
     needsSetup: userCount() === 0,
     authenticated: !!session,
     email: session?.email ?? null,
@@ -356,7 +359,7 @@ authRouter.post('/setup', (req: Request, res: Response) => {
     res.status(403).json({
       error: {
         message: 'A setup code is required to create the first account from a remote device. ' +
-          'Check the server logs for the code, or open the dashboard from a browser on the machine running FreeLLMAPI.',
+          'Check the server logs for the code, or open the dashboard from a browser on the machine running the server.',
         type: 'setup_code_required',
       },
     });

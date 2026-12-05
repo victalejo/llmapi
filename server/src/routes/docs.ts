@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { openapiSpec } from '../docs/openapi.js';
 import { DOCS_HTML, DOCS_JS } from '../docs/docs-page.js';
+import { productName } from '../lib/product-name.js';
 
 // Static, unauthenticated API reference for the public `/v1` surface:
 //   GET /v1/openapi.json  — the OpenAPI 3.0 spec (served as JSON)
@@ -15,7 +16,7 @@ export const docsRouter = Router();
 docsRouter.get('/openapi.json', (_req: Request, res: Response) => {
   // Long-cacheable: the spec only changes when the server binary does.
   res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.json(openapiSpec);
+  res.json({ ...openapiSpec, info: { ...openapiSpec.info, title: productName() } });
 });
 
 docsRouter.get('/docs', (_req: Request, res: Response) => {

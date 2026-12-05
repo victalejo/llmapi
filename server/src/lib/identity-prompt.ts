@@ -33,8 +33,18 @@ export function setIdentityPrompt(prompt: string): string {
   return value;
 }
 
-/** Prepends the identity prompt when one is set; returns `messages` unchanged otherwise. */
+/**
+ * Adds the identity prompt when one is set; returns `messages` unchanged
+ * otherwise. It goes first, and again after the conversation's last user
+ * message: some upstream models answer "who are you?" with their own built-in
+ * identity when the instruction is only at the start (agnes-2.5-flash did in
+ * about 4 of 10 tries), and the repeat closest to the question fixed it. The
+ * repeat is skipped when the conversation ends on anything else (a tool result,
+ * an assistant prefill), where no question about identity is pending.
+ */
 export function injectIdentityPrompt(messages: ChatMessage[], prompt: string = getIdentityPrompt()): ChatMessage[] {
   if (prompt.length === 0) return messages;
-  return [{ role: 'system', content: prompt }, ...messages];
+  const identity: ChatMessage = { role: 'system', content: prompt };
+  const endsOnUser = messages.length > 0 && messages[messages.length - 1].role === 'user';
+  return endsOnUser ? [identity, ...messages, identity] : [identity, ...messages];
 }

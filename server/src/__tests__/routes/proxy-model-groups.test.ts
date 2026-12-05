@@ -118,7 +118,7 @@ describe('Model unification (group the same model across providers)', () => {
     const ours = body.data.filter((m: any) => m.name === 'Test Unify Model');
     expect(ours).toHaveLength(1);
     expect(ours[0].id).toBe('test-unify-model');     // canonical slug
-    expect(ours[0].owned_by).toBe('freellmapi');
+    expect(ours[0].owned_by).toBe('llm-api');
     // The raw per-provider ids are NOT advertised when unify is on.
     expect(body.data.some((m: any) => m.id === 'tum-groq' || m.id === 'tum-cerebras')).toBe(false);
   });
@@ -328,7 +328,7 @@ describe('Model unification (group the same model across providers)', () => {
     expect(fallbackBody.messages.some((message: any) =>
       message.role === 'user' && message.content.startsWith('[compressed older turn]'))).toBe(true);
     expect(fallbackBody.messages.some((message: any) =>
-      message.role === 'system' && message.content.startsWith('FreeLLMAPI context handoff:'))).toBe(true);
+      message.role === 'system' && message.content.startsWith('Context handoff:'))).toBe(true);
   });
 
   it('restores remembered reasoning after compression ages the session opener', async () => {
@@ -470,7 +470,7 @@ describe('Model unification (group the same model across providers)', () => {
     const ours = body.data.filter((m: any) => m.name === 'Test Unify Model');
     expect(ours).toHaveLength(1);
     expect(ours[0].id).toBe('test-unify-model');
-    expect(ours[0].owned_by).toBe('freellmapi');
+    expect(ours[0].owned_by).toBe('llm-api');
     // The raw per-provider ids are never advertised anymore.
     expect(body.data.some((m: any) => m.id === 'tum-groq' || m.id === 'tum-cerebras')).toBe(false);
   });

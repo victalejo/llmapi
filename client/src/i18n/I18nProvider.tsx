@@ -12,6 +12,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { useBrand } from '@/lib/brand'
 
 import en from './locales/en.json'
 import { I18nContext, type I18nContextValue } from './context'
@@ -99,8 +100,7 @@ function lookup(dictionary: Dictionary, key: string): unknown {
   return current
 }
 
-function interpolate(template: string, vars?: Record<string, string | number>): string {
-  if (!vars) return template
+function interpolate(template: string, vars: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (_, name) => {
     const value = vars[name]
     return value === undefined || value === null ? `{${name}}` : String(value)
@@ -149,17 +149,20 @@ export function I18nProvider({ children, initialLocale }: I18nProviderProps) {
     if (loaded) setDictionary(loaded)
   }, [])
 
+  const brand = useBrand()
   const value = useMemo<I18nContextValue>(() => ({
     locale,
     setLocale,
     t: (key, vars) => {
+      // {brand} is available in every string; a caller's own vars win.
+      const all = { brand, ...vars }
       const raw = lookup(dictionary, key)
-      if (typeof raw === 'string') return interpolate(raw, vars)
+      if (typeof raw === 'string') return interpolate(raw, all)
       const fallback = lookup(en as Dictionary, key)
-      if (typeof fallback === 'string') return interpolate(fallback, vars)
+      if (typeof fallback === 'string') return interpolate(fallback, all)
       return key
     },
-  }), [dictionary, locale, setLocale])
+  }), [brand, dictionary, locale, setLocale])
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }

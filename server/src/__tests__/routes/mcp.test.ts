@@ -55,7 +55,7 @@ describe('MCP server (/mcp, stateless Streamable HTTP)', () => {
     expect(status).toBe(200);
     expect(body.result.protocolVersion).toBe('2025-06-18');
     expect(body.result.capabilities.tools).toBeDefined();
-    expect(body.result.serverInfo.name).toBe('freellmapi');
+    expect(body.result.serverInfo.name).toBe('llm-api');
 
     const unknown = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } });
     expect(unknown.body.result.protocolVersion).toBe('2025-06-18');
@@ -232,7 +232,7 @@ describe('MCP server (/mcp, stateless Streamable HTTP)', () => {
     });
     expect(body.error).toBeUndefined();
     expect(body.result.isError).toBe(true);
-    expect(body.result.content[0].text).toContain('FreeLLMAPI inference failed (404)');
+    expect(body.result.content[0].text).toContain('Gateway inference failed (404)');
     expect(body.result.content[0].text).toContain('definitely-not-a-real-model');
     expect(body.result.content[0].text).toContain('is not in the catalog');
   });
