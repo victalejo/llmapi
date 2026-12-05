@@ -19,6 +19,11 @@ import {
   NO_LIMITS,
   type ClientKeyLimits,
 } from '../services/client-key-limits.js';
+import {
+  clampHistoryLimit,
+  getClientRequestHistory,
+  parseBefore,
+} from '../services/client-request-history.js';
 import { renderPortalPage, PORTAL_JS } from '../portal/portal-page.js';
 
 // Public portal, mounted at /portal:
@@ -26,6 +31,8 @@ import { renderPortalPage, PORTAL_JS } from '../portal/portal-page.js';
 //                             "my account" area that runs in the browser
 //   GET  /portal/portal.js  — that area's script (same-origin, so the CSP allows it)
 //   GET  /portal/api/me     — the caller's own key: limits, usage, models
+//   GET  /portal/api/requests — the caller's own request history, newest
+//                             first (?limit=1..100, ?before=<id> for older)
 //   POST /portal/api/rotate — replace the caller's client key; the new key is
 //                             returned once and the old one stops working
 //
@@ -129,6 +136,14 @@ portalRouter.get('/api/me', (req: Request, res: Response) => {
     models: publicModels(getBrandModels().filter(m => isModelAllowed(limits, m.id))),
     canRotate: !isExpired(limits),
   });
+});
+
+portalRouter.get('/api/requests', (req: Request, res: Response) => {
+  const caller = identify(bearer(req));
+  if (!caller) return unauthorized(res);
+  const apiKeyId = caller.kind === 'unified' ? UNIFIED_API_KEY_ID : caller.row.id;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(getClientRequestHistory(apiKeyId, clampHistoryLimit(req.query.limit), parseBefore(req.query.before)));
 });
 
 portalRouter.post('/api/rotate', (req: Request, res: Response) => {

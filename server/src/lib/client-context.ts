@@ -14,6 +14,10 @@ export interface ClientContext {
    *  n = client_profiles.id, unset = none (yet). Set by resolveAuth and
    *  written to requests.client_api_key_id by logRequest. */
   apiKeyId?: number;
+  /** The model id exactly as the caller named it (a brand model, 'auto', a
+   *  catalog id), before any brand rewrite. Set by the gateway policy and
+   *  written to requests.client_model for the client portal's history. */
+  clientModel?: string;
 }
 
 // Request-scoped caller identity, readable from anywhere below the middleware
@@ -70,4 +74,14 @@ export function setRequestRoutingStrategy(strategy: PresetStrategy | undefined):
 export function setRequestApiKey(apiKeyId: number): void {
   const store = storage.getStore();
   if (store) store.apiKeyId = apiKeyId;
+}
+
+const MAX_CLIENT_MODEL_LENGTH = 300;
+
+/** Record the model id the caller asked for. No-op outside a request. */
+export function setRequestClientModel(model: string | null | undefined): void {
+  const store = storage.getStore();
+  if (!store) return;
+  const value = (model ?? '').trim();
+  store.clientModel = value ? value.slice(0, MAX_CLIENT_MODEL_LENGTH) : 'auto';
 }
