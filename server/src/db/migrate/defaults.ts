@@ -61,6 +61,7 @@ import * as requestAttemptsPointer from '../migrations/20261201_000001_request_a
 import * as apiKeyUsage from '../migrations/20261203_000001_api_key_usage.js';
 import * as clientKeyLimits from '../migrations/20261204_000001_client_key_limits.js';
 import * as requestsClientModel from '../migrations/20261205_000001_requests_client_model.js';
+import * as chatConversations from '../migrations/20261206_000001_chat_conversations.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -133,6 +134,7 @@ export const REQUEST_ATTEMPTS_POINTER_FILENAME = '20261201_000001_request_attemp
 export const API_KEY_USAGE_FILENAME = '20261203_000001_api_key_usage.ts';
 export const CLIENT_KEY_LIMITS_FILENAME = '20261204_000001_client_key_limits.ts';
 export const REQUESTS_CLIENT_MODEL_FILENAME = '20261205_000001_requests_client_model.ts';
+export const CHAT_CONVERSATIONS_FILENAME = '20261206_000001_chat_conversations.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -197,4 +199,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: API_KEY_USAGE_FILENAME, module: apiKeyUsage },
   { filename: CLIENT_KEY_LIMITS_FILENAME, module: clientKeyLimits },
   { filename: REQUESTS_CLIENT_MODEL_FILENAME, module: requestsClientModel },
+  { filename: CHAT_CONVERSATIONS_FILENAME, module: chatConversations },
 ];

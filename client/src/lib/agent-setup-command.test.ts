@@ -4,7 +4,7 @@ import { agentSetupCommand, cliPackageUrl } from './agent-setup-command'
 describe('agentSetupCommand', () => {
   it('installs the CLI from the gateway itself', () => {
     expect(agentSetupCommand('https://llm.victalejo.dev', 'setup-claude'))
-      .toBe('npx -y https://llm.victalejo.dev/cli/victalejo.tgz setup-claude --url https://llm.victalejo.dev')
+      .toBe('npx -y https://llm.victalejo.dev/cli/victalejo.tgz setup-claude --url https://llm.victalejo.dev --context-window 200k')
   })
 
   it('ignores a trailing slash on the origin', () => {

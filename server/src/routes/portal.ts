@@ -1,13 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { getDb, getUnifiedApiKey } from '../db/index.js';
-import { hasClientKeyPrefix } from '../lib/api-key-prefix.js';
 import { getBrandModels, type BrandModel } from '../lib/brand-models.js';
 import { decrypt, encrypt, maskKey } from '../lib/crypto.js';
 import { getPortalSettings } from '../lib/portal-settings.js';
+import { bearer, identifyPortalCaller as identify, type ClientRow } from '../lib/portal-auth.js';
 import {
   hashClientProfileKey,
   mintClientProfileKey,
-  timingSafeStringEqual,
   UNIFIED_API_KEY_ID,
 } from '../lib/system-prompt.js';
 import {
@@ -15,9 +14,7 @@ import {
   getDailyUsageSeries,
   isExpired,
   isModelAllowed,
-  limitsFromRow,
   NO_LIMITS,
-  type ClientKeyLimits,
 } from '../services/client-key-limits.js';
 import {
   clampHistoryLimit,
@@ -43,40 +40,6 @@ import { renderPortalPage, PORTAL_JS, PORTAL_JS_VERSION } from '../portal/portal
 export const portalRouter = Router();
 
 const SERIES_DAYS = 30;
-
-interface ClientRow {
-  id: number;
-  name: string;
-  enabled: number;
-  encrypted_key: string;
-  iv: string;
-  auth_tag: string;
-  daily_request_cap: number | null;
-  daily_token_cap: number | null;
-  monthly_request_cap: number | null;
-  monthly_token_cap: number | null;
-  expires_at: string | null;
-  allowed_models: string | null;
-}
-
-type PortalCaller =
-  | { kind: 'unified' }
-  | { kind: 'client'; row: ClientRow; limits: ClientKeyLimits };
-
-function bearer(req: Request): string | undefined {
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '').trim();
-  return token || undefined;
-}
-
-function identify(token: string | undefined): PortalCaller | null {
-  if (!token) return null;
-  if (timingSafeStringEqual(token, getUnifiedApiKey())) return { kind: 'unified' };
-  if (!hasClientKeyPrefix(token)) return null;
-  const row = getDb().prepare('SELECT * FROM client_profiles WHERE token_hash = ?')
-    .get(hashClientProfileKey(token)) as ClientRow | undefined;
-  if (!row || !row.enabled) return null;
-  return { kind: 'client', row, limits: limitsFromRow(row) };
-}
 
 function unauthorized(res: Response): void {
   res.status(401).json({ error: { message: 'Invalid API key', type: 'authentication_error' } });

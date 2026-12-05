@@ -11,6 +11,7 @@ vi.mock('../../services/router.js', async (importOriginal) => {
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getUnifiedApiKey } from '../../db/index.js';
+import { createConversation, listConversations } from '../../services/chat-store.js';
 import { mintDashboardToken } from '../helpers/auth.js';
 import { clearReasoningMemory } from '../../routes/proxy.js';
 import { _clearStoreForTesting as clearHandoffStore } from '../../services/context-handoff.js';
@@ -155,6 +156,14 @@ describe('client profiles (#411)', () => {
         token: created.key, body: { messages: [{ role: 'user', content: 'hi' }] },
       });
       expect(auth.status).toBe(401);
+    });
+
+    it('deletes the profile\'s chat conversations with it', async () => {
+      const created = await createProfile('chat-bot');
+      createConversation(created.id, { title: 'hola' });
+      expect(listConversations(created.id)).toHaveLength(1);
+      await request(app, 'DELETE', `/api/client-profiles/${created.id}`, { token: dashToken });
+      expect(listConversations(created.id)).toHaveLength(0);
     });
   });
 
