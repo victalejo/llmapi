@@ -24,6 +24,7 @@ let upstreamFails = false;
 let upstreamBodies: Array<Record<string, unknown>> = [];
 let upstreamTruncates = false;
 let upstreamDelayMs = 0;
+let loopbackHeaders: Array<Record<string, string>> = [];
 
 function truncatedSse(): Response {
   const body = `data: ${JSON.stringify({
@@ -77,11 +78,15 @@ beforeEach(() => {
   upstreamTruncates = false;
   upstreamDelayMs = 0;
   upstreamBodies = [];
+  loopbackHeaders = [];
   getDb().prepare('DELETE FROM client_profiles').run();
   getDb().prepare('DELETE FROM chat_conversations').run();
   getDb().prepare('DELETE FROM requests').run();
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).startsWith(baseUrl)) return origFetch(input, init);
+    if (String(input).startsWith(baseUrl)) {
+      loopbackHeaders.push({ ...(init?.headers as Record<string, string> | undefined) });
+      return origFetch(input, init);
+    }
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
     upstreamBodies.push(body);
     if (upstreamFails) {
@@ -311,5 +316,19 @@ describe('chat api: limits', () => {
     const insert = getDb().prepare('INSERT INTO chat_conversations (owner_key_id, title, created_at_ms, updated_at_ms) VALUES (?, \'\', 1, 1)');
     for (let i = 0; i < MAX_CONVERSATIONS_PER_KEY; i++) insert.run(id);
     expect((await call('POST', '/chat/api/conversations', key, {})).status).toBe(409);
+  });
+});
+
+describe('chat api: loopback hop', () => {
+  it('forwards the address the server resolved, never the caller\'s X-Forwarded-For', async () => {
+    const { key } = createClientKey();
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    await origFetch(`${baseUrl}/chat/api/conversations/${conv.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${key}`, 'X-Forwarded-For': '6.6.6.6' },
+      body: JSON.stringify({ content: 'hola' }),
+    }).then(r => r.text());
+    const hop = loopbackHeaders.find(h => h['user-agent']?.startsWith('victalejo-chat'));
+    expect(hop?.['x-forwarded-for']).toMatch(/^(::ffff:)?127\.0\.0\.1$/);
   });
 });
