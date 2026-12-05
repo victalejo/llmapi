@@ -10,6 +10,7 @@ import {
   type ClientKeyUsage,
 } from '../services/client-key-limits.js';
 import { hasClientKeyPrefix } from './api-key-prefix.js';
+import { setRequestClientModel } from './client-context.js';
 import { findBrandModel, getBrandModels, isBrandMode, type BrandModel } from './brand-models.js';
 import { getPublicModelName, hasDashboardSession } from './model-mask.js';
 import { redactProviderNamesInValue } from './provider-name-redaction.js';
@@ -365,6 +366,7 @@ export function gatewayPolicyMiddleware(req: Request, res: Response, next: NextF
         return;
       }
     }
+    setRequestClientModel(slot.model);
     const brand = brandMode ? findBrandModel(slot.model) : null;
     if (brand) {
       slot.replace(brand.target);

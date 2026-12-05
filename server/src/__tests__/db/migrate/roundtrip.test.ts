@@ -64,6 +64,7 @@ const CUSTOM_DECISION_FORMAT_FILENAME = '20261130_000001_custom_decision_format.
 const REQUEST_ATTEMPTS_POINTER_FILENAME = '20261201_000001_request_attempts_pointer.ts';
 const API_KEY_USAGE_FILENAME = '20261203_000001_api_key_usage.ts';
 const CLIENT_KEY_LIMITS_FILENAME = '20261204_000001_client_key_limits.ts';
+const REQUESTS_CLIENT_MODEL_FILENAME = '20261205_000001_requests_client_model.ts';
 
 interface SchemaRow {
   type: string;
@@ -175,6 +176,7 @@ describe('migration round trip', () => {
         REQUEST_ATTEMPTS_POINTER_FILENAME,
         API_KEY_USAGE_FILENAME,
         CLIENT_KEY_LIMITS_FILENAME,
+        REQUESTS_CLIENT_MODEL_FILENAME,
       ]);
     } finally {
       db.close();
