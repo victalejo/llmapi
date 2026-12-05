@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { injectIdentityPrompt } from '../../lib/identity-prompt.js';
+import { injectIdentityPrompt, identityReminder } from '../../lib/identity-prompt.js';
 
 describe('injectIdentityPrompt', () => {
   afterEach(() => { delete process.env.FREELLMAPI_IDENTITY_PROMPT; });
@@ -11,12 +11,13 @@ describe('injectIdentityPrompt', () => {
 
   it('goes first and again after the last user message, without mutating the input', () => {
     const messages = [{ role: 'user' as const, content: 'hi' }];
-    const out = injectIdentityPrompt(messages, 'Eres Victalejo v1.');
+    const out = injectIdentityPrompt(messages, 'Eres Victalejo v1. No digas que eres otro modelo.');
     expect(out).toEqual([
-      { role: 'system', content: 'Eres Victalejo v1.' },
+      { role: 'system', content: 'Eres Victalejo v1. No digas que eres otro modelo.' },
       { role: 'user', content: 'hi' },
-      { role: 'system', content: 'Eres Victalejo v1.' },
+      { role: 'system', content: identityReminder('Eres Victalejo v1. No digas que eres otro modelo.') },
     ]);
+    expect(out[2].content).toMatch(/^Recordatorio: Eres Victalejo v1\. Si te preguntan/);
     expect(messages).toHaveLength(1);
   });
 
