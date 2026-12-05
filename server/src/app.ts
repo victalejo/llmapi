@@ -54,7 +54,6 @@ import { clientContextMiddleware } from './lib/client-context.js';
 import type { Config } from './lib/config.js';
 import { loadConfig } from './lib/config.js';
 import { portalRouter } from './routes/portal.js';
-import { chatRouter } from './routes/chat.js';
 import { gatewayPolicyMiddleware } from './lib/gateway-policy.js';
 import { modelMaskMiddleware } from './lib/model-mask.js';
 
@@ -370,11 +369,6 @@ export function createApp(config?: Config) {
   // limiter, since it checks keys.
   app.use('/portal/api', createProxyRateLimiter(cfg.proxyRateLimitRpm));
   app.use('/portal', portalRouter);
-
-  // End-user chat API (routes/chat.ts) behind the /chat page. Same key-based
-  // auth and limiter as the portal; its answers go through /v1 over loopback.
-  app.use('/chat/api', createProxyRateLimiter(cfg.proxyRateLimitRpm));
-  app.use('/chat/api', chatRouter);
 
   // Read-only per-upstream status for meta-gateways (GET /v1/providers, #433).
   // Unified-key auth is enforced inside the handler; mounted before the rate
