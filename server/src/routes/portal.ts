@@ -24,7 +24,7 @@ import {
   getClientRequestHistory,
   parseBefore,
 } from '../services/client-request-history.js';
-import { renderPortalPage, PORTAL_JS } from '../portal/portal-page.js';
+import { renderPortalPage, PORTAL_JS, PORTAL_JS_VERSION } from '../portal/portal-page.js';
 
 // Public portal, mounted at /portal:
 //   GET  /portal            — landing page (models, quick start, plans) plus a
@@ -99,8 +99,11 @@ portalRouter.get('/', (_req: Request, res: Response) => {
   res.type('html').send(renderPortalPage(getPortalSettings(), publicModels(getBrandModels())));
 });
 
-portalRouter.get('/portal.js', (_req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'public, max-age=3600');
+portalRouter.get('/portal.js', (req: Request, res: Response) => {
+  // The page asks for ?v=<content hash>: that exact URL never changes content,
+  // so it may be cached for good. Any other URL is revalidated every time.
+  const pinned = req.query.v === PORTAL_JS_VERSION;
+  res.setHeader('Cache-Control', pinned ? 'public, max-age=31536000, immutable' : 'no-cache');
   res.type('application/javascript').send(PORTAL_JS);
 });
 

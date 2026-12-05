@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // Browser script of the public portal, served as /portal/portal.js (the CSP
 // allows same-origin scripts only). Plain ES2017, no build step. Every value
 // from the API is written with textContent, never as HTML.
@@ -444,3 +446,8 @@ export const PORTAL_JS = `(() => {
   if (storedKey()) load();
 })();
 `;
+
+/** Content hash of PORTAL_JS. The page loads /portal/portal.js?v=<this>, so a
+ *  deploy that changes the script changes its URL and no browser keeps running
+ *  a cached older script against the new page. */
+export const PORTAL_JS_VERSION = createHash('sha256').update(PORTAL_JS).digest('hex').slice(0, 12);

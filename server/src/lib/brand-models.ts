@@ -15,6 +15,9 @@ export interface BrandModel {
   id: string;
   target: string;
   description: string;
+  /** Persona: a system prompt sent with every request to this model
+   *  (victalejo-profe, victalejo-sarcastico...). Absent = no persona. */
+  systemPrompt?: string;
 }
 
 export const BRAND_MODELS_SETTING = 'brand_models';
@@ -22,6 +25,7 @@ export const BRAND_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 export const MAX_BRAND_MODELS = 20;
 export const MAX_BRAND_TARGET_LENGTH = 300;
 export const MAX_BRAND_DESCRIPTION_LENGTH = 300;
+export const MAX_BRAND_SYSTEM_PROMPT_LENGTH = 8000;
 
 export function defaultBrandModels(base: string): BrandModel[] {
   const id = base.trim().toLowerCase().replace(/\s+/g, '-');
@@ -37,7 +41,14 @@ function isBrandModel(value: unknown): value is BrandModel {
   if (value === null || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   return typeof v.id === 'string' && typeof v.target === 'string'
-    && (v.description === undefined || typeof v.description === 'string');
+    && (v.description === undefined || typeof v.description === 'string')
+    && (v.systemPrompt === undefined || typeof v.systemPrompt === 'string');
+}
+
+/** A brand model in its stored shape: a blank persona is no persona. */
+function normalized(id: string, target: string, description: string, systemPrompt: string | undefined): BrandModel {
+  const persona = (systemPrompt ?? '').trim();
+  return persona ? { id, target, description, systemPrompt: persona } : { id, target, description };
 }
 
 /** The saved list, or null when the operator never saved one. */
@@ -52,7 +63,7 @@ function storedBrandModels(): BrandModel[] | null {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
-    return parsed.filter(isBrandModel).map(m => ({ id: m.id, target: m.target, description: m.description ?? '' }));
+    return parsed.filter(isBrandModel).map(m => normalized(m.id, m.target, m.description ?? '', m.systemPrompt));
   } catch {
     return null;
   }
@@ -106,9 +117,12 @@ export function setBrandModels(models: ReadonlyArray<BrandModel>): BrandModel[] 
     if (description.length > MAX_BRAND_DESCRIPTION_LENGTH) {
       throw new BrandModelsError(`The description of "${id}" is too long.`);
     }
+    if ((m.systemPrompt ?? '').trim().length > MAX_BRAND_SYSTEM_PROMPT_LENGTH) {
+      throw new BrandModelsError(`The persona prompt of "${id}" is too long (max ${MAX_BRAND_SYSTEM_PROMPT_LENGTH}).`);
+    }
     if (seen.has(id.toLowerCase())) throw new BrandModelsError(`Model "${id}" is listed twice.`);
     seen.add(id.toLowerCase());
-    return { id, target, description };
+    return normalized(id, target, description, m.systemPrompt);
   });
   setSetting(BRAND_MODELS_SETTING, JSON.stringify(clean));
   return clean;

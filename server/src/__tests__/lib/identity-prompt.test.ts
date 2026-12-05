@@ -37,3 +37,29 @@ describe('injectIdentityPrompt', () => {
     expect(out[0]).toEqual({ role: 'system', content: 'Eres Victalejo v1.' });
   });
 });
+
+describe('injectIdentityPrompt with a persona prompt', () => {
+  it('puts the persona right after the identity; the reminder stays the identity one', () => {
+    const messages = [{ role: 'user' as const, content: 'hola' }];
+    const out = injectIdentityPrompt(messages, 'Eres Victalejo v1.', 'Hablas como un profesor paciente.');
+    expect(out).toEqual([
+      { role: 'system', content: 'Eres Victalejo v1.' },
+      { role: 'system', content: 'Hablas como un profesor paciente.' },
+      { role: 'user', content: 'hola' },
+      { role: 'system', content: identityReminder('Eres Victalejo v1.') },
+    ]);
+  });
+
+  it('adds only the persona when no identity is set', () => {
+    const messages = [{ role: 'user' as const, content: 'hola' }];
+    expect(injectIdentityPrompt(messages, '', 'Eres sarcástico.')).toEqual([
+      { role: 'system', content: 'Eres sarcástico.' },
+      { role: 'user', content: 'hola' },
+    ]);
+  });
+
+  it('ignores a blank persona', () => {
+    const messages = [{ role: 'user' as const, content: 'hola' }];
+    expect(injectIdentityPrompt(messages, '', '   ')).toBe(messages);
+  });
+});

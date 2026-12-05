@@ -1,7 +1,9 @@
 import type { PortalSettings } from '../lib/portal-settings.js';
 import { PORTAL_STYLE } from './portal-style.js';
 
-export { PORTAL_JS } from './portal-script.js';
+import { PORTAL_JS_VERSION } from './portal-script.js';
+
+export { PORTAL_JS, PORTAL_JS_VERSION } from './portal-script.js';
 
 // The public portal page (/portal). Server-rendered from the portal settings
 // and the brand models; every operator-supplied string is HTML-escaped. Two
@@ -325,7 +327,7 @@ export function renderPortalPage(settings: PortalSettings, models: PortalModel[]
 ${renderLanding(settings, models)}
 ${renderApp()}
   <footer><div class="wrap"><span>${title}</span><span><a href="/v1/docs">API</a> · <a href="/portal#modelos">Modelos</a></span></div></footer>
-  <script src="/portal/portal.js"></script>
+  <script src="/portal/portal.js?v=${PORTAL_JS_VERSION}"></script>
 </body>
 </html>`;
 }
