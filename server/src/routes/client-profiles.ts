@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { deleteConversationsOf } from '../services/chat-store.js';
 import { getDb } from '../db/index.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
 import { mintClientProfileKey, hashClientProfileKey } from '../lib/system-prompt.js';
@@ -206,6 +205,5 @@ clientProfilesRouter.delete('/:id', (req: Request, res: Response) => {
   if (id === null) return;
   const info = getDb().prepare('DELETE FROM client_profiles WHERE id = ?').run(id);
   if (info.changes === 0) return notFound(res);
-  deleteConversationsOf(id);
   res.json({ success: true });
 });
