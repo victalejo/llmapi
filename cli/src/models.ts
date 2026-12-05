@@ -25,18 +25,32 @@ export function contextWindowOf(model: CatalogModel): number | undefined {
   return model.context_window ?? model.context_length ?? undefined;
 }
 
+/** Claude Code's default compaction window when the caller pins none. */
+export const CLAUDE_DEFAULT_CONTEXT_WINDOW = 200_000;
+
 /**
- * The window to size a client to (#2122, #2087). By default the advertised
- * context_window: for `auto` that is the window most of the pool holds
- * (#1717), so a session stays where many models can serve it. `max` asks for
- * the largest window the gateway can still serve this model at — for `auto`
- * its max_context_window, the biggest tool-capable model with a key — and a
- * number is taken as given.
+ * The window to size Claude Code to (#2122, #2087). `max` asks for the largest
+ * window the gateway can still serve this model at (for `auto`, its
+ * max_context_window, the biggest tool-capable model with a key) and a number
+ * is taken as given.
+ *
+ * By default: the advertised context_window, raised to 200k when the gateway
+ * can serve more than that window. For `auto` the advertised window is the one
+ * most of the pool holds (~105k), and Claude Code alone carries ~40k of system
+ * prompt, tools and rules: compacting near 105k left ~30k to work with, so a
+ * session re-read the same files and compacted again every few turns. Prompts
+ * above the advertised window go only to the larger models, which is the
+ * trade.
  */
 export function chosenContextWindow(model: CatalogModel, choice?: ContextWindowChoice): number | undefined {
   if (typeof choice === 'number') return choice;
-  if (choice === 'max') return model.max_context_window ?? contextWindowOf(model);
-  return contextWindowOf(model);
+  const advertised = contextWindowOf(model);
+  if (choice === 'max') return model.max_context_window ?? advertised;
+  const max = model.max_context_window;
+  if (advertised !== undefined && max != null && max > advertised) {
+    return Math.max(advertised, Math.min(max, CLAUDE_DEFAULT_CONTEXT_WINDOW));
+  }
+  return advertised;
 }
 
 /** Parse `--context-window`: `max`, a token count, or a count with a k/m

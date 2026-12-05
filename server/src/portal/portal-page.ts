@@ -86,7 +86,7 @@ export OPENAI_API_KEY="{KEY}"`,
     id: 'agents',
     label: 'Agentes de código',
     template: `# Claude Code
-npx -y {ORIGIN}/cli/victalejo.tgz setup-claude --url {ORIGIN}
+npx -y {ORIGIN}/cli/victalejo.tgz setup-claude --url {ORIGIN} --context-window 200k
 
 # Codex, OpenCode, Cline, Aider… (lista completa)
 npx -y {ORIGIN}/cli/victalejo.tgz list`,

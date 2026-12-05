@@ -84,8 +84,15 @@ describe('contextWindowOf', () => {
 describe('chosenContextWindow / parseContextWindow', () => {
   const auto: CatalogModel = { id: 'auto', context_window: 104_857, max_context_window: 838_860 };
 
-  it('defaults to the advertised window, not the largest one', () => {
-    expect(chosenContextWindow(auto)).toBe(104_857);
+  it('defaults to 200k when the gateway can serve more than the advertised window', () => {
+    expect(chosenContextWindow(auto)).toBe(200_000);
+  });
+
+  it('never defaults above what the gateway can serve, nor below the advertised window', () => {
+    expect(chosenContextWindow({ id: 'auto', context_window: 104_857, max_context_window: 150_000 })).toBe(150_000);
+    expect(chosenContextWindow({ id: 'big', context_window: 262_144, max_context_window: 1_000_000 })).toBe(262_144);
+    expect(chosenContextWindow({ id: 'fast-coder', context_window: 131_072 })).toBe(131_072);
+    expect(chosenContextWindow({ id: 'no-window' })).toBeUndefined();
   });
 
   it('uses max_context_window for max, and the window itself when there is none', () => {
@@ -109,6 +116,6 @@ describe('chosenContextWindow / parseContextWindow', () => {
 
   it('resolveLaunchModel applies the choice', () => {
     expect(resolveLaunchModel('auto', [auto], [auto], 'max').contextWindow).toBe(838_860);
-    expect(resolveLaunchModel('auto', [auto], [auto]).contextWindow).toBe(104_857);
+    expect(resolveLaunchModel('auto', [auto], [auto]).contextWindow).toBe(200_000);
   });
 });
