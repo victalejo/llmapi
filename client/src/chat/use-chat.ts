@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ChatApiError,
+  chatApi,
+  streamReply,
+  type ChatMe,
+  type Conversation,
+  type ConversationSummary,
+  type StoredMessage,
+  type StreamEvent,
+} from './chat-api'
+import { S } from './chat-strings'
+
+// State and actions of the chat screen: the conversation list, the open
+// conversation, the chosen model and the answer being streamed.
+
+export interface ChatState {
+  conversations: ConversationSummary[]
+  active: Conversation | null
+  model: string | null
+  /** Text of the answer while it streams; null when idle. */
+  streaming: string | null
+  error: string | null
+}
+
+export interface ChatActions {
+  select: (id: number) => Promise<void>
+  newChat: () => void
+  send: (content: string) => Promise<void>
+  regenerate: () => Promise<void>
+  stop: () => void
+  rename: (id: number, title: string) => Promise<void>
+  remove: (id: number) => Promise<void>
+  setModel: (model: string) => void
+}
+
+let localId = -1
+
+function localMessage(role: 'user' | 'assistant', content: string, model: string | null, isError = false): StoredMessage {
+  localId -= 1
+  return { id: localId, role, content, model, isError, createdAt: Date.now() }
+}
+
+const FALLBACK_TITLE_LENGTH = 60
+
+/** Same fallback title the server gives a new conversation. */
+function fallbackTitle(content: string): string {
+  const line = content.replace(/\s+/g, ' ').trim()
+  return line.length > FALLBACK_TITLE_LENGTH ? `${line.slice(0, FALLBACK_TITLE_LENGTH - 1)}…` : line
+}
+
+function withMessage(conv: Conversation, message: StoredMessage): Conversation {
+  return { ...conv, messages: [...conv.messages, message] }
+}
+
+function withoutTrailingAssistant(conv: Conversation): Conversation {
+  const lastUser = conv.messages.map(m => m.role).lastIndexOf('user')
+  return { ...conv, messages: conv.messages.slice(0, lastUser + 1) }
+}
+
+export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void): [ChatState, ChatActions] {
+  const defaultModel = me.models[0]?.id ?? null
+  const [conversations, setConversations] = useState<ConversationSummary[]>([])
+  const [active, setActive] = useState<Conversation | null>(null)
+  const [model, setModelState] = useState<string | null>(defaultModel)
+  const [streaming, setStreaming] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  // Set synchronously so a double Enter cannot start two turns before
+  // `streaming` re-renders.
+  const busyRef = useRef(false)
+
+  const fail = useCallback((err: unknown) => {
+    if (err instanceof ChatApiError && err.status === 401) {
+      onUnauthorized()
+      return
+    }
+    setError(err instanceof Error ? err.message : S.loadError)
+  }, [onUnauthorized])
+
+  const refreshList = useCallback(async () => {
+    try {
+      setConversations((await chatApi.list(apiKey)).conversations)
+    } catch (err) {
+      fail(err)
+    }
+  }, [apiKey, fail])
+
+  useEffect(() => {
+    let cancelled = false
+    chatApi.list(apiKey)
+      .then(res => { if (!cancelled) setConversations(res.conversations) })
+      .catch(err => { if (!cancelled) fail(err) })
+    return () => { cancelled = true }
+  }, [apiKey, fail])
+
+  const select = useCallback(async (id: number) => {
+    if (streaming !== null) return
+    try {
+      const conv = await chatApi.get(apiKey, id)
+      setActive(conv)
+      setModelState(conv.model ?? defaultModel)
+      setError(null)
+    } catch (err) {
+      fail(err)
+    }
+  }, [apiKey, defaultModel, fail, streaming])
+
+  const newChat = useCallback(() => {
+    if (streaming !== null) return
+    setActive(null)
+    setError(null)
+  }, [streaming])
+
+  const runStream = useCallback(async (conv: Conversation, content?: string) => {
+    busyRef.current = true
+    const controller = new AbortController()
+    abortRef.current = controller
+    setStreaming('')
+    setError(null)
+    let text = ''
+    const onEvent = (event: StreamEvent) => {
+      if (event.type === 'delta') {
+        text += event.text
+        setStreaming(text)
+      } else if (event.type === 'done') {
+        setActive(current => current && current.id === conv.id ? withMessage(current, event.message) : current)
+        setStreaming(null)
+      } else if (event.type === 'error') {
+        setActive(current => current && current.id === conv.id
+          ? withMessage(current, localMessage('assistant', event.message, conv.model, true))
+          : current)
+        setStreaming(null)
+      } else {
+        setConversations(list => list.map(c => (c.id === conv.id ? { ...c, title: event.title } : c)))
+        setActive(current => current && current.id === conv.id ? { ...current, title: event.title } : current)
+      }
+    }
+    try {
+      await streamReply({ key: apiKey, conversationId: conv.id, content, model: conv.model, signal: controller.signal, onEvent })
+    } catch (err) {
+      if (controller.signal.aborted) {
+        if (text) setActive(current => current && current.id === conv.id ? withMessage(current, localMessage('assistant', text, conv.model)) : current)
+      } else {
+        fail(err)
+      }
+    } finally {
+      abortRef.current = null
+      setStreaming(null)
+      busyRef.current = false
+      void refreshList()
+      // The server's copy is the truth (a failed regenerate keeps the old
+      // answer, a cut-off one is stored as partial text plus an error).
+      try {
+        const saved = await chatApi.get(apiKey, conv.id)
+        setActive(current => (current && current.id === conv.id ? saved : current))
+      } catch {
+        // Keep the local copy; the next selection reloads it.
+      }
+    }
+  }, [apiKey, fail, refreshList])
+
+  const send = useCallback(async (content: string) => {
+    const text = content.trim()
+    if (!text || busyRef.current) return
+    busyRef.current = true
+    let conv = active
+    try {
+      if (!conv) {
+        const created = await chatApi.create(apiKey, model)
+        conv = created.title ? created : { ...created, title: fallbackTitle(text) }
+        const summary = conv
+        setConversations(list => [summary, ...list])
+      }
+    } catch (err) {
+      busyRef.current = false
+      fail(err)
+      return
+    }
+    const current: Conversation = withMessage({ ...conv, model }, localMessage('user', text, null))
+    setActive(current)
+    await runStream(current, text)
+  }, [active, apiKey, fail, model, runStream])
+
+  const regenerate = useCallback(async () => {
+    if (!active || busyRef.current) return
+    const trimmed = { ...withoutTrailingAssistant(active), model }
+    setActive(trimmed)
+    await runStream(trimmed)
+  }, [active, model, runStream])
+
+  const stop = useCallback(() => abortRef.current?.abort(), [])
+
+  const rename = useCallback(async (id: number, title: string) => {
+    try {
+      const updated = await chatApi.rename(apiKey, id, title)
+      setConversations(list => list.map(c => (c.id === id ? { ...c, title: updated.title } : c)))
+      setActive(current => (current && current.id === id ? { ...current, title: updated.title } : current))
+    } catch (err) {
+      fail(err)
+    }
+  }, [apiKey, fail])
+
+  const remove = useCallback(async (id: number) => {
+    try {
+      await chatApi.remove(apiKey, id)
+      setConversations(list => list.filter(c => c.id !== id))
+      setActive(current => (current && current.id === id ? null : current))
+    } catch (err) {
+      fail(err)
+    }
+  }, [apiKey, fail])
+
+  const setModel = useCallback((next: string) => setModelState(next), [])
+
+  return [
+    { conversations, active, model, streaming, error },
+    { select, newChat, send, regenerate, stop, rename, remove, setModel },
+  ]
+}

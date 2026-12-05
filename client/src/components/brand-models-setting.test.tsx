@@ -22,8 +22,9 @@ const button = (label: string) =>
   [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined
 const inputs = () => [...container.querySelectorAll('input')] as HTMLInputElement[]
 
-function type(el: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!
   act(() => {
     setter.call(el, value)
     el.dispatchEvent(new Event('input', { bubbles: true }))
@@ -73,6 +74,21 @@ describe('BrandModelsSetting', () => {
     })
     expect(container.textContent).toContain('settings.identityPromptSaved')
     expect(button('settings.brandModelsReset')).toBeDefined()
+  })
+
+  it('saves a persona prompt with its model', async () => {
+    apiFetch.mockResolvedValueOnce(DEFAULTS)
+    act(() => root.render(<BrandModelsSetting open />))
+    await flush()
+    const persona = container.querySelectorAll('textarea')[0] as HTMLTextAreaElement
+    type(persona, 'Explicas como un profesor.')
+
+    apiFetch.mockResolvedValueOnce({ custom: true, models: DEFAULTS.models })
+    act(() => button('settings.identityPromptSave')!.click())
+    await flush()
+    const body = JSON.parse(String((apiFetch.mock.calls.at(-1)![1] as { body: string }).body))
+    expect(body.models[0]).toMatchObject({ id: DEFAULTS.models[0].id, systemPrompt: 'Explicas como un profesor.' })
+    expect(body.models[1].systemPrompt).toBeUndefined()
   })
 
   it('blocks saving an invalid row', async () => {

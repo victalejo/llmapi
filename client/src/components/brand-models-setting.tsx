@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { useI18n } from '@/i18n'
 import { apiFetch } from '@/lib/api'
 import {
   firstInvalidRow,
   MAX_BRAND_MODELS,
+  MAX_BRAND_SYSTEM_PROMPT_LENGTH,
   TARGET_SUGGESTIONS,
+  toSavedBrandModel,
   type BrandModel,
 } from '@/lib/brand-models'
 
@@ -49,7 +52,7 @@ export function BrandModelsSetting({ open }: { open: boolean }) {
     setState('saving')
     apiFetch<BrandModelsResponse>('/api/settings/brand-models', {
       method,
-      body: method === 'PUT' ? JSON.stringify({ models: rows.map(r => ({ id: r.id.trim(), target: r.target.trim(), description: r.description.trim() })) }) : undefined,
+      body: method === 'PUT' ? JSON.stringify({ models: rows.map(toSavedBrandModel) }) : undefined,
     })
       .then(res => { apply(res); setState('saved') })
       .catch(() => setState('error'))
@@ -103,6 +106,14 @@ export function BrandModelsSetting({ open }: { open: boolean }) {
             placeholder={t('settings.brandModelsDescription')}
             className="text-xs sm:col-span-3"
             maxLength={300}
+          />
+          <Textarea
+            aria-label={t('settings.brandModelsPersona')}
+            value={row.systemPrompt ?? ''}
+            onChange={e => update(index, 'systemPrompt', e.target.value)}
+            placeholder={t('settings.brandModelsPersona')}
+            className="min-h-10 text-xs sm:col-span-3"
+            maxLength={MAX_BRAND_SYSTEM_PROMPT_LENGTH}
           />
         </div>
       ))}
