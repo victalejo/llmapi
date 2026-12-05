@@ -1,5 +1,5 @@
 import { getSetting, setSetting } from '../db/index.js';
-import { getPublicModelName } from './model-mask.js';
+import { brandWord } from './product-name.js';
 
 // Text shown on the public portal (/portal). Plain text only: the page escapes
 // it, and a blank line starts a new paragraph. Empty plans/contact hide their
@@ -34,11 +34,7 @@ function read(key: string): string | undefined {
   }
 }
 
-/** The brand word of the public model name ("victalejo-v1" → "Victalejo"). */
-export function brandWord(publicName = getPublicModelName()): string {
-  const word = publicName.trim().split(/[\s-]+/)[0] ?? '';
-  return word ? word.charAt(0).toUpperCase() + word.slice(1) : 'LLM API';
-}
+export { brandWord } from './product-name.js';
 
 export function getPortalSettings(): PortalSettings {
   return {

@@ -1,6 +1,10 @@
 import type { ChatMessage } from '@freellmapi/shared/types.js';
 import { contentToString } from '../lib/content.js';
 
+// Opens the handoff system message. Requests from before the rename may still
+// carry the old header, so detection accepts both.
+const HANDOFF_HEADER = 'Context handoff:';
+
 export type ContextHandoffMode = 'off' | 'on_model_switch';
 
 type TrimmedMessage = { role: string; content: string };
@@ -127,13 +131,13 @@ export function maybeInjectContextHandoff(params: {
   const alreadyPresent = messages.some(m => {
     if (m.role !== 'system') return false;
     const text = typeof m.content === 'string' ? m.content : contentToString(m.content);
-    return text.startsWith('FreeLLMAPI context handoff:');
+    return text.startsWith(HANDOFF_HEADER) || text.startsWith('FreeLLMAPI context handoff:');
   });
   if (alreadyPresent) return { messages, injected: false, injectedTokens: 0 };
 
   const summary = buildSummary(ctx.recentMessages);
   const handoffContent = [
-    'FreeLLMAPI context handoff:',
+    HANDOFF_HEADER,
     `You are taking over an ongoing conversation from another model (${ctx.lastModelKey} → ${selectedModelKey}).`,
     'Continue the user\'s task using the conversation context already provided in this request.',
     'Do not restart the task, re-ask already answered setup questions, or discard prior tool results.',

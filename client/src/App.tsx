@@ -28,6 +28,7 @@ import { usePremium } from '@/hooks/use-premium'
 import { I18nProvider, useI18n } from '@/i18n'
 import { API_BASE, apiFetch, logout } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { useBrand } from '@/lib/brand'
 import { ThemeProvider } from '@/theme'
 
 // Route pages are code-split: each loads on first navigation instead of
@@ -179,10 +180,11 @@ function NavItem({ to, external, children }: { to: string; external?: boolean; c
 }
 
 function Brand() {
+  const brand = useBrand()
   return (
     <Link to="/" className="flex items-center gap-2 transition-opacity hover:opacity-70">
       <span className="inline-block size-2 rounded-full bg-foreground" />
-      <span className="font-semibold tracking-tight text-sm">FreeLLMAPI</span>
+      <span className="font-semibold tracking-tight text-sm">{brand}</span>
     </Link>
   )
 }

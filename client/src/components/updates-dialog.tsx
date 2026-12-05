@@ -10,6 +10,7 @@ import { checkDesktopUpdates, useDesktopUpdater } from '@/lib/desktop-updater'
 import { useDockerUpdate } from '@/lib/docker-update'
 import { RELEASES_URL } from '@/lib/updates'
 import { useI18n } from '@/i18n'
+import { useBrand } from '@/lib/brand'
 
 type Installation = 'source' | 'docker' | 'desktop' | 'unknown'
 
@@ -48,6 +49,7 @@ export function UpdatesDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
 function UpdatesContent() {
   const { t } = useI18n()
+  const brand = useBrand()
   const desktop = useDesktopUpdater()
   const docker = useDockerUpdate()
   const shellVersion = typeof window !== 'undefined'
@@ -116,7 +118,7 @@ function UpdatesContent() {
   }
 
   const version = shellVersion ?? result?.version ?? serverVersion
-  const subtitle = version ? `FreeLLMAPI v${version}` : result?.localSha ? `FreeLLMAPI ${result.localSha}` : 'FreeLLMAPI'
+  const subtitle = version ? `${brand} v${version}` : result?.localSha ? `${brand} ${result.localSha}` : brand
   const releaseNotes = (
     <a href={RELEASES_URL} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
       {t('updates.releaseNotes')}

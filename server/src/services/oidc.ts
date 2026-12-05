@@ -431,7 +431,7 @@ function resolveUserForOidcLogin(
 
   // 4. Provision a new passwordless account when allowed.
   if (!cfg.autoProvision) {
-    throw new OidcFlowError('no_account', 'No matching FreeLLMAPI account exists and OIDC auto-provisioning is disabled.');
+    throw new OidcFlowError('no_account', 'No matching account exists and OIDC auto-provisioning is disabled.');
   }
   if (email && cfg.requireVerifiedEmail && !emailVerified) {
     throw new OidcFlowError('unverified_email', 'Email must be verified by the identity provider to provision an account.');

@@ -5,6 +5,7 @@ import { CONTEXT_WINDOW_SAFETY_FACTOR, hasUsableKeyForModel, resolveRoutingChain
 import { retiredUpstreamSwitchedOffSql } from './model-state.js';
 import { getActiveProfileId } from './profile-models.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
+import { productSlug } from '../lib/product-name.js';
 
 // Shared catalog-listing logic behind both the OpenAI `GET /v1/models` and the
 // Anthropic `GET /v1/models` endpoints, so the two wire formats list the exact
@@ -220,7 +221,7 @@ export function buildModelListing(): ModelListing {
       return {
         id: g.canonicalId,
         name: g.groupLabel,
-        ownedBy: 'freellmapi',
+        ownedBy: productSlug(),
         available,
         enabled: infos.some(i => i.enabled === 1) ? 1 : 0,
         contextWindow: advertisedContextWindow(servableContextWindow(infos.map(i => i.context_window))),

@@ -51,6 +51,7 @@ import { claudeFamilyDiscoveryEntries, resolveListedClaudeAlias } from '../servi
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { applyDecisionRouting, routingStrategyHeader } from '../services/routing-decision.js';
 import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive.js';
+import { productSlug } from '../lib/product-name.js';
 
 export const proxyRouter = Router();
 
@@ -497,7 +498,7 @@ function buildCatalogEntries(filters: {
         id: a.id,
         object: 'model' as const,
         created: 0,
-        owned_by: 'freellmapi',
+        owned_by: productSlug(),
         name: a.displayName,
         context_window: autoContextWindow,
         context_length: autoContextWindow,
@@ -538,7 +539,7 @@ function buildCatalogEntries(filters: {
     id: AUTO_MODEL_ID,
     object: 'model',
     created: 0,
-    owned_by: 'freellmapi',
+    owned_by: productSlug(),
     name: 'Auto (router picks the best available model)',
     context_window: autoContextWindow,
     // `context_length` is OpenRouter's field name and the one most
@@ -556,7 +557,7 @@ function buildCatalogEntries(filters: {
     id: FUSION_MODEL_ID,
     object: 'model',
     created: 0,
-    owned_by: 'freellmapi',
+    owned_by: productSlug(),
     name: 'Fusion (panel of models answer in parallel, a judge synthesizes one answer)',
     context_window: autoContextWindow,
     context_length: autoContextWindow,
@@ -575,7 +576,7 @@ function buildCatalogEntries(filters: {
         id: `auto:${p.name.toLowerCase()}`,
         object: 'model',
         created: 0,
-        owned_by: 'freellmapi',
+        owned_by: productSlug(),
         name: `Auto: ${p.name} (named fallback chain)`,
         context_window: ctx,
         context_length: ctx,

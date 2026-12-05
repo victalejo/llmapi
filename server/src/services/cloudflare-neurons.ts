@@ -272,8 +272,8 @@ export class CloudflareNeuronCapError extends Error {
   constructor(used: number, cap: number, now: number) {
     super(
       `Cloudflare API error 429: daily free allocation of neurons used up for this account `
-      + `(FreeLLMAPI meter: ${Math.round(used)} of ${cap} neurons today, resets 00:00 UTC). `
-      + 'Workers Paid would bill the overage, so FreeLLMAPI stops here; set CLOUDFLARE_DAILY_NEURON_CAP=0 to allow paid usage.',
+      + `(gateway meter: ${Math.round(used)} of ${cap} neurons today, resets 00:00 UTC). `
+      + 'Workers Paid would bill the overage, so the gateway stops here; set CLOUDFLARE_DAILY_NEURON_CAP=0 to allow paid usage.',
     );
     this.name = 'CloudflareNeuronCapError';
     this.retryAfterSec = Math.ceil(msUntilUtcMidnight(now) / 1000);
