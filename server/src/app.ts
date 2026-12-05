@@ -53,6 +53,8 @@ import { addMissingV1Prefix } from './middleware/missing-v1.js';
 import { clientContextMiddleware } from './lib/client-context.js';
 import type { Config } from './lib/config.js';
 import { loadConfig } from './lib/config.js';
+import { portalRouter } from './routes/portal.js';
+import { gatewayPolicyMiddleware } from './lib/gateway-policy.js';
 import { modelMaskMiddleware } from './lib/model-mask.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -263,6 +265,11 @@ export function createApp(config?: Config) {
     modelMaskMiddleware,
   );
 
+  // Client-key limits, brand models and the brand catalog, in front of every
+  // inference surface (lib/gateway-policy.ts). After the mask so a brand model
+  // it resolves can rename the response.
+  app.use(gatewayPolicyMiddleware);
+
   // Ollama emulation owns only its exact fixed /api/* paths. Mount it before
   // the dashboard session gate because real Ollama clients do not use that
   // auth scheme. Its legacy /api/embeddings handler explicitly falls through
@@ -356,6 +363,12 @@ export function createApp(config?: Config) {
   // are always reachable and don't draw down a caller's request budget. It only
   // owns those two paths; everything else falls through to the routers below.
   app.use('/v1', docsRouter);
+
+  // Public portal (routes/portal.ts): landing page plus a "my account" area
+  // that authenticates with the caller's own API key. Its API shares the proxy
+  // limiter, since it checks keys.
+  app.use('/portal/api', createProxyRateLimiter(cfg.proxyRateLimitRpm));
+  app.use('/portal', portalRouter);
 
   // Read-only per-upstream status for meta-gateways (GET /v1/providers, #433).
   // Unified-key auth is enforced inside the handler; mounted before the rate

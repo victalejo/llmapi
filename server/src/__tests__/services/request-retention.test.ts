@@ -154,6 +154,26 @@ describe('request analytics retention', () => {
     expect(remainingAfter.map(r => r.hour)).toEqual(['2026-05-15 00:00:00', '2026-05-31 00:00:00']);
   });
 
+  it('keeps the current month and last 30 days of per-key usage under a short retention', () => {
+    process.env.REQUEST_ANALYTICS_RETENTION_DAYS = '3';
+    process.env.REQUEST_ANALYTICS_MAX_ROWS = '0';
+    const db = getDb();
+    db.prepare(`CREATE TABLE IF NOT EXISTS request_hourly (
+      hour TEXT PRIMARY KEY, total_requests INTEGER NOT NULL DEFAULT 0
+    )`).run();
+    db.exec('DELETE FROM api_key_usage_hourly');
+    const insert = db.prepare(`INSERT INTO api_key_usage_hourly (hour, client_api_key_id, total_requests) VALUES (?, 1, 1)`);
+    insert.run('2026-05-10 00:00:00'); // older than every window: pruned
+    insert.run('2026-05-20 00:00:00'); // before the 30-day window: pruned
+    insert.run('2026-05-25 00:00:00'); // inside the last 30 days
+    insert.run('2026-06-02 00:00:00'); // current month
+    // After the previous test's once-a-day hourly gate (set on May 31).
+    pruneRequestAnalytics({ db, force: true, now: new Date('2026-06-20T12:00:00Z') });
+    const hours = (db.prepare('SELECT hour FROM api_key_usage_hourly ORDER BY hour').all() as Array<{ hour: string }>).map(r => r.hour);
+    // Cutoff = earliest of (retention: Jun 17, month start: Jun 1, 30 days back: May 21).
+    expect(hours).toEqual(['2026-05-25 00:00:00', '2026-06-02 00:00:00']);
+  });
+
   it('sweeps expired idempotency claims and cache rows on the prune pass', () => {
     // Both tables ship with the migration set; seed one expired and one live
     // row in each so a prune must keep the live half.

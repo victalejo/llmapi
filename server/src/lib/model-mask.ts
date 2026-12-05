@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getSetting, setSetting } from '../db/index.js';
 import { validateSession } from '../services/auth.js';
+import { brandErrorBody, redactProviderNames, redactProviderNamesInValue } from './provider-name-redaction.js';
 
 // Public model name. When set, inference responses stop revealing which
 // upstream model and provider answered: every `model` / `modelVersion` field
@@ -12,6 +13,11 @@ import { validateSession } from '../services/auth.js';
 // The real route is still recorded in the request log and analytics. A request
 // that also carries a valid dashboard session (X-Dashboard-Token, as the
 // Playground sends it) sees the real model, so the operator keeps visibility.
+//
+// Error bodies additionally lose provider names and real model ids
+// (lib/provider-name-redaction.ts). A route that resolved a brand model
+// (lib/brand-models.ts) sets res.locals.publicModelName so the response names
+// the brand model the caller asked for.
 //
 // Precedence: dashboard setting > FREELLMAPI_PUBLIC_MODEL_NAME env var > off.
 
@@ -82,7 +88,7 @@ function isTextual(res: Response): boolean {
 // A dashboard session arrives as X-Dashboard-Token (the Playground, which
 // authenticates /v1 with the unified key) or as the Bearer itself (dashboard
 // pages calling the shared Ollama /api/embeddings path).
-function hasDashboardSession(req: Request): boolean {
+export function hasDashboardSession(req: Request): boolean {
   const header = req.headers['x-dashboard-token'];
   const bearer = req.headers.authorization?.replace(/^Bearer\s+/i, '');
   return [header, bearer].some(token => typeof token === 'string' && token.length > 0 && validateSession(token) !== null);
@@ -111,13 +117,31 @@ export function modelMaskMiddleware(req: Request, res: Response, next: NextFunct
     return setHeader(name, value);
   }) as typeof res.setHeader;
 
+  // Read per call: the brand-model stage sets it after this middleware runs.
+  const nameFor = (): string => {
+    const local: unknown = res.locals.publicModelName;
+    return typeof local === 'string' && local.length > 0 ? local : publicName;
+  };
+
   const json = res.json.bind(res);
-  res.json = ((body?: unknown) => json(maskModelInValue(body, publicName))) as typeof res.json;
+  res.json = ((body?: unknown) => {
+    const name = nameFor();
+    const masked = maskModelInValue(body, name);
+    return json(res.statusCode >= 400 ? redactProviderNamesInValue(brandErrorBody(masked, res.statusCode), name) : masked);
+  }) as typeof res.json;
+
+  // Error events inside a stream (`{"error": ...}`) get the same redaction;
+  // an escaped quote in generated text never matches the bare `"error"` key.
+  const maskText = (text: string): string => {
+    const name = nameFor();
+    const masked = maskModelInText(text, name);
+    return res.statusCode >= 400 || masked.includes('"error"') ? redactProviderNames(masked, name) : masked;
+  };
 
   const maskChunk = (chunk: unknown, encoding?: BufferEncoding): unknown => {
     if (chunk == null || !isTextual(res)) return chunk;
-    if (typeof chunk === 'string') return maskModelInText(chunk, publicName);
-    if (Buffer.isBuffer(chunk)) return Buffer.from(maskModelInText(chunk.toString(encoding ?? 'utf8'), publicName), 'utf8');
+    if (typeof chunk === 'string') return maskText(chunk);
+    if (Buffer.isBuffer(chunk)) return Buffer.from(maskText(chunk.toString(encoding ?? 'utf8')), 'utf8');
     return chunk;
   };
 

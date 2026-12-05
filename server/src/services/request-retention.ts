@@ -1,6 +1,9 @@
 import { getDb } from '../db/index.js';
+import { utcDayStart, utcMonthStart } from './client-key-limits.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Days of per-key usage kept whatever the retention: the portal chart's window.
+const USAGE_WINDOW_KEEP_DAYS = 30;
 const DEFAULT_RETENTION_DAYS = 90;
 const DEFAULT_MAX_ROWS = 100_000;
 const PRUNE_INTERVAL_MS = 60_000;
@@ -433,12 +436,16 @@ export function pruneRequestAnalytics(options: {
       if (hourlyDeleted > 0) {
         deleted += hourlyDeleted;
       }
-      // The per-API-key roll-up shares request_hourly's hour keys and age bound.
+      // The per-API-key roll-up shares request_hourly's hour keys and age bound,
+      // except that it always keeps the current UTC month and the last 30 days:
+      // client-key monthly caps and the portal's usage chart read that window,
+      // and a short retention must not reset a cap early.
       const hasKeyHourly = !!db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='api_key_usage_hourly'")
         .get();
       if (hasKeyHourly) {
-        deleted += db.prepare('DELETE FROM api_key_usage_hourly WHERE hour < ?').run(hourlyCutoff).changes;
+        const keyCutoff = [hourlyCutoff, utcMonthStart(nowMs), utcDayStart(nowMs - USAGE_WINDOW_KEEP_DAYS * DAY_MS)].sort()[0];
+        deleted += db.prepare('DELETE FROM api_key_usage_hourly WHERE hour < ?').run(keyCutoff).changes;
       }
     }
   }
