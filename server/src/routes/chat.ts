@@ -22,6 +22,8 @@ import {
   type Conversation,
 } from '../services/chat-store.js';
 import { claimTurn, releaseTurn, runTurn } from './chat-turn.js';
+import { clearMemories, deleteMemory, listMemories } from '../services/chat-memory.js';
+import { searchAvailable } from '../services/search.js';
 
 // End-user chat API, mounted at /chat/api (the /chat page is the SPA):
 //   GET    /brand                           — product name (no auth, for the sign-in screen)
@@ -81,8 +83,8 @@ function conflict(res: Response, message: string): void {
   res.status(409).json({ error: { message, type: 'conflict_error' } });
 }
 
-function notFound(res: Response): void {
-  res.status(404).json({ error: { message: 'Conversation not found', type: 'not_found_error' } });
+function notFound(res: Response, what = 'Conversation'): void {
+  res.status(404).json({ error: { message: `${what} not found`, type: 'not_found_error' } });
 }
 
 function callerOf(res: Response): ChatCaller {
@@ -111,13 +113,13 @@ chatRouter.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-function conversationId(req: Request): number | null {
+function idParam(req: Request): number | null {
   const id = Number(req.params.id);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 function loadOwned(req: Request, res: Response): Conversation | null {
-  const id = conversationId(req);
+  const id = idParam(req);
   const conv = id === null ? null : getConversation(callerOf(res).owner, id);
   if (!conv) notFound(res);
   return conv;
@@ -149,7 +151,24 @@ chatRouter.get('/me', (_req: Request, res: Response) => {
     name: caller.kind === 'client' ? caller.row.name : 'Main key',
     brand: productName(),
     models: modelsFor(caller),
+    tools: { webSearch: searchAvailable() },
   });
+});
+
+// What the assistant remembers about this key: listed and deletable by the user.
+chatRouter.get('/memories', (_req: Request, res: Response) => {
+  res.json({ memories: listMemories(callerOf(res).owner) });
+});
+
+chatRouter.delete('/memories', (_req: Request, res: Response) => {
+  clearMemories(callerOf(res).owner);
+  res.status(204).end();
+});
+
+chatRouter.delete('/memories/:id', (req: Request, res: Response) => {
+  const id = idParam(req);
+  if (id === null || !deleteMemory(callerOf(res).owner, id)) return notFound(res, 'Memory');
+  res.status(204).end();
 });
 
 chatRouter.get('/conversations', (_req: Request, res: Response) => {
@@ -177,14 +196,14 @@ chatRouter.patch('/conversations/:id', (req: Request, res: Response) => {
   if (!parsed.success) return badRequest(res, parsed.error.issues.map(i => i.message).join(', '));
   const { owner, caller } = callerOf(res);
   if (!modelAllowed(caller, parsed.data.model)) return badRequest(res, `Model '${parsed.data.model}' is not available to this key.`);
-  const id = conversationId(req);
+  const id = idParam(req);
   const conv = id === null ? null : updateConversation(owner, id, parsed.data);
   if (!conv) return notFound(res);
   res.json(conv);
 });
 
 chatRouter.delete('/conversations/:id', (req: Request, res: Response) => {
-  const id = conversationId(req);
+  const id = idParam(req);
   if (id === null || !deleteConversation(callerOf(res).owner, id)) return notFound(res);
   res.status(204).end();
 });

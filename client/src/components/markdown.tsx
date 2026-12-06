@@ -123,6 +123,20 @@ const components: Components = {
     </blockquote>
   ),
   hr: () => <hr className="my-3 border-foreground/15" />,
+  // Model output can carry text planted by a web page. An <img> would load by
+  // itself and could send data to any server in its URL, so images show as
+  // links the user chooses to open.
+  img: ({ src, alt }) => (typeof src === 'string' && src ? (
+    <a
+      href={src}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="inline-flex items-center gap-1 underline underline-offset-2 decoration-foreground/40 hover:decoration-foreground wrap-break-word"
+    >
+      <ImageIcon className="size-3.5 shrink-0" />
+      {alt || src}
+    </a>
+  ) : null),
   strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
   del: ({ children }) => <del className="opacity-70">{children}</del>,

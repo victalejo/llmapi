@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Check, CircleAlert, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/copy-button'
 import { Markdown } from '@/components/markdown'
 import { cn } from '@/lib/utils'
-import type { ChatModel, StoredMessage } from './chat-api'
+import type { ChatModel, MessageMeta, StoredMessage, ToolActivity } from './chat-api'
 import { S } from './chat-strings'
 
 interface ChatThreadProps {
@@ -12,8 +12,58 @@ interface ChatThreadProps {
   models: ChatModel[]
   messages: StoredMessage[]
   streaming: string | null
+  activity: ToolActivity[]
   onRegenerate: () => void
   onPickModel: (id: string) => void
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+function Sources({ meta }: { meta?: MessageMeta }) {
+  // One chip per site: two pages of the same site read as a duplicate.
+  const sources = (meta?.sources ?? []).filter((source, i, all) =>
+    all.findIndex(other => hostOf(other.url) === hostOf(source.url)) === i)
+  if (sources.length === 0) return null
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted-foreground">{S.sources}:</span>
+      {sources.map(source => (
+        <a
+          key={source.url}
+          href={source.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={source.title}
+          className="inline-flex max-w-56 items-center gap-1 truncate rounded-full border bg-card px-2 py-0.5 text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <span className="truncate">{hostOf(source.url)}</span>
+          <ExternalLink className="size-3 shrink-0" />
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function Activity({ items }: { items: ToolActivity[] }) {
+  if (items.length === 0) return null
+  return (
+    <ul className="mb-2 space-y-1 text-xs text-muted-foreground">
+      {items.map(item => (
+        <li key={item.id} className="flex items-center gap-1.5">
+          {item.state === 'running' && <Loader2 className="size-3.5 animate-spin" />}
+          {item.state === 'done' && <Check className="size-3.5 text-emerald-600" />}
+          {item.state === 'failed' && <CircleAlert className="size-3.5 text-destructive" />}
+          <span className="truncate">{item.label}</span>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 function Bubble({ message }: { message: StoredMessage }) {
@@ -29,6 +79,7 @@ function Bubble({ message }: { message: StoredMessage }) {
   return (
     <div className={cn('group/msg', message.isError && 'rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive')}>
       {message.isError ? <p className="text-sm">{message.content}</p> : <Markdown>{message.content}</Markdown>}
+      {!message.isError && <Sources meta={message.meta} />}
       {!message.isError && (
         <div className="mt-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
           <CopyButton text={message.content} label={S.copy} />
@@ -61,12 +112,12 @@ function EmptyState({ userName, models, onPickModel }: Pick<ChatThreadProps, 'us
   )
 }
 
-export function ChatThread({ userName, models, messages, streaming, onRegenerate, onPickModel }: ChatThreadProps) {
+export function ChatThread({ userName, models, messages, streaming, activity, onRegenerate, onPickModel }: ChatThreadProps) {
   const endRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages.length, streaming])
+  }, [messages.length, streaming, activity.length])
 
   if (messages.length === 0 && streaming === null) {
     return <EmptyState userName={userName} models={models} onPickModel={onPickModel} />
@@ -81,7 +132,10 @@ export function ChatThread({ userName, models, messages, streaming, onRegenerate
       {messages.map(m => <Bubble key={m.id} message={m} />)}
       {streaming !== null && (
         <div aria-live="polite">
-          {streaming ? <Markdown>{streaming}</Markdown> : <span className="inline-block size-2 animate-pulse rounded-full bg-muted-foreground" />}
+          <Activity items={activity} />
+          {streaming
+            ? <Markdown>{streaming}</Markdown>
+            : activity.length === 0 && <span className="inline-block size-2 animate-pulse rounded-full bg-muted-foreground" />}
         </div>
       )}
       {canRegenerate && (

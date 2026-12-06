@@ -8,6 +8,7 @@ import { getBrand } from '@/lib/brand'
 import { ChatApiError, chatApi, fetchBrand, readStoredKey, storeKey, type ChatMe } from './chat-api'
 import { ChatComposer } from './ChatComposer'
 import { ChatLogin } from './ChatLogin'
+import { ChatMemory } from './ChatMemory'
 import { ChatSidebar } from './ChatSidebar'
 import { ChatThread } from './ChatThread'
 import { S } from './chat-strings'
@@ -25,6 +26,7 @@ interface Session {
 function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [state, actions] = useChat(session.key, session.me, onLogout)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [memoryOpen, setMemoryOpen] = useState(false)
   const busy = state.streaming !== null
   const title = state.active?.title || session.me.brand
 
@@ -51,6 +53,7 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
           onRename={(id, t) => void actions.rename(id, t)}
           onDelete={id => void actions.remove(id)}
           onLogout={onLogout}
+          onMemory={() => { setMemoryOpen(true); setMenuOpen(false) }}
         />
       </div>
       {menuOpen && (
@@ -69,6 +72,7 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
             models={session.me.models}
             messages={state.active?.messages ?? []}
             streaming={state.streaming}
+            activity={state.activity}
             onRegenerate={() => void actions.regenerate()}
             onPickModel={actions.setModel}
           />
@@ -83,6 +87,7 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
           onStop={actions.stop}
         />
       </main>
+      <ChatMemory apiKey={session.key} open={memoryOpen} onClose={() => setMemoryOpen(false)} onUnauthorized={onLogout} />
     </div>
   )
 }

@@ -8,6 +8,7 @@ import {
   type ConversationSummary,
   type StoredMessage,
   type StreamEvent,
+  type ToolActivity,
 } from './chat-api'
 import { S } from './chat-strings'
 
@@ -20,6 +21,8 @@ export interface ChatState {
   model: string | null
   /** Text of the answer while it streams; null when idle. */
   streaming: string | null
+  /** Tool calls of the answer being streamed. */
+  activity: ToolActivity[]
   error: string | null
 }
 
@@ -64,6 +67,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
   const [active, setActive] = useState<Conversation | null>(null)
   const [model, setModelState] = useState<string | null>(defaultModel)
   const [streaming, setStreaming] = useState<string | null>(null)
+  const [activity, setActivity] = useState<ToolActivity[]>([])
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   // Set synchronously so a double Enter cannot start two turns before
@@ -117,6 +121,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     const controller = new AbortController()
     abortRef.current = controller
     setStreaming('')
+    setActivity([])
     setError(null)
     let text = ''
     const onEvent = (event: StreamEvent) => {
@@ -131,6 +136,11 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
           ? withMessage(current, localMessage('assistant', event.message, conv.model, true))
           : current)
         setStreaming(null)
+      } else if (event.type === 'tool') {
+        const { id, label, state } = event
+        setActivity(list => (list.some(a => a.id === id)
+          ? list.map(a => (a.id === id ? { id, label, state } : a))
+          : [...list, { id, label, state }]))
       } else {
         setConversations(list => list.map(c => (c.id === conv.id ? { ...c, title: event.title } : c)))
         setActive(current => current && current.id === conv.id ? { ...current, title: event.title } : current)
@@ -147,6 +157,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     } finally {
       abortRef.current = null
       setStreaming(null)
+      setActivity([])
       busyRef.current = false
       void refreshList()
       // The server's copy is the truth (a failed regenerate keeps the old
@@ -214,7 +225,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
   const setModel = useCallback((next: string) => setModelState(next), [])
 
   return [
-    { conversations, active, model, streaming, error },
+    { conversations, active, model, streaming, activity, error },
     { select, newChat, send, regenerate, stop, rename, remove, setModel },
   ]
 }

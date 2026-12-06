@@ -1,4 +1,5 @@
-import type { ChatMessage } from '@freellmapi/shared/types.js';
+import type { ChatMessage, ChatToolCall, ChatToolDefinition } from '@freellmapi/shared/types.js';
+import { ToolCallAccumulator, type ToolCallDelta } from '../lib/tool-call-accumulator.js';
 
 // The /chat app's way to the models: it calls this same server's
 // /v1/chat/completions over loopback, authenticated with the user's own key.
@@ -20,11 +21,13 @@ export interface RelayOptions {
   clientIp?: string | null;
   stream?: boolean;
   maxTokens?: number;
+  /** Function tools the model may call; the calls come back in toolCalls. */
+  tools?: ChatToolDefinition[];
   onDelta?: (text: string) => void;
 }
 
 export type RelayResult =
-  | { ok: true; content: string }
+  | { ok: true; content: string; toolCalls: ChatToolCall[] }
   | { ok: false; message: string; partial: string; aborted: boolean };
 
 const GENERIC_ERROR = 'No se pudo obtener una respuesta. Inténtalo de nuevo.';
@@ -53,10 +56,28 @@ function deltaOf(chunk: unknown): string {
   return typeof content === 'string' ? content : '';
 }
 
-function messageContentOf(body: unknown): string {
-  const choices = (body as { choices?: Array<{ message?: { content?: unknown } }> }).choices;
-  const content = choices?.[0]?.message?.content;
-  return typeof content === 'string' ? content : '';
+function toolDeltasOf(chunk: unknown): ToolCallDelta[] {
+  const choices = (chunk as { choices?: Array<{ delta?: { tool_calls?: unknown } }> }).choices;
+  const calls = choices?.[0]?.delta?.tool_calls;
+  return Array.isArray(calls) ? (calls as ToolCallDelta[]) : [];
+}
+
+function messageOf(body: unknown): { content: string; toolCalls: ChatToolCall[] } {
+  const choices = (body as { choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown } }> }).choices;
+  const message = choices?.[0]?.message;
+  const content = typeof message?.content === 'string' ? message.content : '';
+  const toolCalls = Array.isArray(message?.tool_calls) ? (message.tool_calls as ChatToolCall[]) : [];
+  return { content, toolCalls: toolCalls.filter(c => c?.function?.name) };
+}
+
+function assembleCalls(acc: ToolCallAccumulator): ChatToolCall[] {
+  return acc.entries()
+    .filter(call => call.name)
+    .map((call, i) => ({
+      id: call.id || `call_${i}`,
+      type: 'function' as const,
+      function: { name: call.name, arguments: call.args || '{}' },
+    }));
 }
 
 interface Accumulator { content: string }
@@ -65,6 +86,7 @@ async function readStream(res: Response, acc: Accumulator, onDelta: (text: strin
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  const calls = new ToolCallAccumulator();
   // A stream that ends without [DONE] or a finish_reason was cut off upstream.
   let finished = false;
   for (;;) {
@@ -92,11 +114,12 @@ async function readStream(res: Response, acc: Accumulator, onDelta: (text: strin
         acc.content += text;
         onDelta(text);
       }
+      for (const delta of toolDeltasOf(chunk)) calls.add(delta);
       if (finishReasonOf(chunk)) finished = true;
     }
   }
   if (!finished) return { ok: false, message: CUT_OFF_ERROR, partial: acc.content, aborted: false };
-  return { ok: true, content: acc.content };
+  return { ok: true, content: acc.content, toolCalls: assembleCalls(calls) };
 }
 
 export async function relayChat(opts: RelayOptions): Promise<RelayResult> {
@@ -117,6 +140,7 @@ export async function relayChat(opts: RelayOptions): Promise<RelayResult> {
         messages: opts.messages,
         stream,
         ...(opts.maxTokens ? { max_tokens: opts.maxTokens } : {}),
+        ...(opts.tools?.length ? { tools: opts.tools } : {}),
       }),
     });
   } catch {
@@ -130,7 +154,7 @@ export async function relayChat(opts: RelayOptions): Promise<RelayResult> {
 
   const acc: Accumulator = { content: '' };
   try {
-    if (!stream) return { ok: true, content: messageContentOf(await res.json()) };
+    if (!stream) return { ok: true, ...messageOf(await res.json()) };
     return await readStream(res, acc, opts.onDelta ?? (() => {}));
   } catch {
     return { ok: false, message: GENERIC_ERROR, partial: acc.content, aborted: opts.signal.aborted };

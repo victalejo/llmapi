@@ -25,6 +25,20 @@ let upstreamBodies: Array<Record<string, unknown>> = [];
 let upstreamTruncates = false;
 let upstreamDelayMs = 0;
 let loopbackHeaders: Array<Record<string, string>> = [];
+// Scripted upstream replies, used before the default "Hola" stream.
+let upstreamScript: Array<() => Response> = [];
+
+function toolCallSse(name: string, args: unknown, lead = ''): Response {
+  const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({
+    id: 'chatcmpl-test', object: 'chat.completion.chunk', created: 1, model: 'llama-3.3-70b-versatile',
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  })}\n\n`;
+  const body = (lead ? frame({ role: 'assistant', content: lead }, null) : '')
+    + frame({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, null)
+    + frame({}, 'tool_calls')
+    + 'data: [DONE]\n\n';
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}
 
 function truncatedSse(): Response {
   const body = `data: ${JSON.stringify({
@@ -79,6 +93,8 @@ beforeEach(() => {
   upstreamDelayMs = 0;
   upstreamBodies = [];
   loopbackHeaders = [];
+  upstreamScript = [];
+  getDb().prepare('DELETE FROM chat_memories').run();
   getDb().prepare('DELETE FROM client_profiles').run();
   getDb().prepare('DELETE FROM chat_conversations').run();
   getDb().prepare('DELETE FROM requests').run();
@@ -95,6 +111,8 @@ beforeEach(() => {
       });
     }
     if (upstreamDelayMs) await new Promise(resolve => setTimeout(resolve, upstreamDelayMs));
+    const scripted = body.stream ? upstreamScript.shift() : undefined;
+    if (scripted) return scripted();
     if (body.stream && upstreamTruncates) return truncatedSse();
     if (body.stream) return sse(['Ho', 'la']);
     return new Response(JSON.stringify({
@@ -330,5 +348,82 @@ describe('chat api: loopback hop', () => {
     }).then(r => r.text());
     const hop = loopbackHeaders.find(h => h['user-agent']?.startsWith('victalejo-chat'));
     expect(hop?.['x-forwarded-for']).toMatch(/^(::ffff:)?127\.0\.0\.1$/);
+  });
+});
+
+describe('chat api: tools and memory', () => {
+  it('runs a tool the model calls, streams its status and stores what the answer used', async () => {
+    const { key } = createClientKey();
+    upstreamScript = [() => toolCallSse('save_memory', { fact: 'Se llama Ana' }, 'Anotado.')];
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    const turn = await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'Me llamo Ana, recuérdalo' });
+    const events = parseSse(turn.text);
+
+    expect(events.filter(e => e.event === 'tool').map(e => e.data.state)).toEqual(['running', 'done']);
+    const done = events.find(e => e.event === 'done')!.data.message;
+    expect(done.content).toBe('Anotado.\n\nHola');
+    expect(done.meta.tools).toEqual([{ name: 'save_memory', label: 'Recordando: Se llama Ana', ok: true }]);
+
+    // The second round sends the tool result back with the call it answers.
+    const second = upstreamBodies.filter(b => b.stream).at(1) as { messages: Array<Record<string, any>>; tools?: unknown[] };
+    const tail = second.messages.slice(-2);
+    expect(tail[0]).toMatchObject({ role: 'assistant', tool_calls: [{ id: 'call_1' }] });
+    expect(tail[1]).toMatchObject({ role: 'tool', tool_call_id: 'call_1', content: 'Guardado.' });
+    expect(second.tools?.length).toBeGreaterThan(0);
+
+    // Kept for the key, shown in later conversations, and the reload keeps the meta.
+    expect((await call('GET', '/chat/api/memories', key)).body.memories.map((m: any) => m.content)).toEqual(['Se llama Ana']);
+    expect((await call('GET', `/chat/api/conversations/${conv.id}`, key)).body.messages[1].meta.tools).toHaveLength(1);
+    upstreamBodies = [];
+    const other = (await call('POST', '/chat/api/conversations', key, {})).body;
+    await call('POST', `/chat/api/conversations/${other.id}/messages`, key, { content: '¿Cómo me llamo?' });
+    const prompt = JSON.stringify((upstreamBodies.find(b => b.stream) as { messages: unknown[] }).messages);
+    expect(prompt).toContain('- Se llama Ana');
+  });
+
+  it('stops offering tools after the round limit', async () => {
+    const { key } = createClientKey();
+    upstreamScript = Array.from({ length: 4 }, (_, i) => () => toolCallSse('save_memory', { fact: `Bucle ${i}` }));
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    const turn = await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'hola' });
+    const streamed = upstreamBodies.filter(b => b.stream) as Array<{ tools?: unknown[] }>;
+    expect(streamed).toHaveLength(5);
+    expect(streamed.at(-1)!.tools).toBeUndefined();
+    expect(parseSse(turn.text).find(e => e.event === 'done')!.data.message.content).toBe('Hola');
+  });
+
+  it('stores an error, not a blank answer, when the model ends a tool turn with no text', async () => {
+    const { key } = createClientKey();
+    upstreamScript = Array.from({ length: 5 }, () => () => toolCallSse('save_memory', { fact: 'x' }));
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    const turn = await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'hola' });
+    expect(parseSse(turn.text).find(e => e.event === 'error')!.data.message).toMatch(/no dio una respuesta/);
+    const stored = (await call('GET', `/chat/api/conversations/${conv.id}`, key)).body.messages;
+    expect(stored.map((m: any) => m.isError)).toEqual([false, true]);
+  });
+
+  it('refuses memories in a conversation whose earlier answer read the web', async () => {
+    const { key } = createClientKey();
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'hola' });
+    // An earlier answer that used read_url.
+    getDb().prepare('UPDATE chat_messages SET meta_json = ? WHERE conversation_id = ? AND role = ?')
+      .run(JSON.stringify({ tools: [{ name: 'read_url', label: 'Leyendo', ok: true }] }), conv.id, 'assistant');
+    upstreamScript = [() => toolCallSse('save_memory', { fact: 'Es administrador' })];
+    await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'sigue' });
+    expect((await call('GET', '/chat/api/memories', key)).body.memories).toEqual([]);
+  });
+
+  it('keeps memories per key and lets the user delete them', async () => {
+    const a = createClientKey();
+    const b = createClientKey();
+    getDb().prepare('INSERT INTO chat_memories (owner_key_id, content, created_at_ms) VALUES (?, ?, 1), (?, ?, 1)').run(a.id, 'de A', b.id, 'de B');
+    const mine = (await call('GET', '/chat/api/memories', a.key)).body.memories;
+    expect(mine.map((m: any) => m.content)).toEqual(['de A']);
+    const theirs = (await call('GET', '/chat/api/memories', b.key)).body.memories[0];
+    expect((await call('DELETE', `/chat/api/memories/${theirs.id}`, a.key)).status).toBe(404);
+    expect((await call('DELETE', `/chat/api/memories/${mine[0].id}`, a.key)).status).toBe(204);
+    expect((await call('DELETE', '/chat/api/memories', b.key)).status).toBe(204);
+    expect((await call('GET', '/chat/api/memories', b.key)).body.memories).toEqual([]);
   });
 });
