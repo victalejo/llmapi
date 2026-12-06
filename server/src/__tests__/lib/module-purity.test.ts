@@ -32,6 +32,8 @@ const LIB = path.resolve(here, '../../lib');
 // loud in a diff.
 const PURE_MODULES = [
   'block-cause.ts',
+  // The /chat page CSP for Pyodide; express types only.
+  'chat-csp.ts',
   'budget.ts',
   // Shared by the provider, media and embeddings request paths (#1331).
   'credential.ts',

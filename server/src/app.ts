@@ -55,6 +55,7 @@ import type { Config } from './lib/config.js';
 import { loadConfig } from './lib/config.js';
 import { portalRouter } from './routes/portal.js';
 import { chatRouter } from './routes/chat.js';
+import { chatPageCsp } from './lib/chat-csp.js';
 import { gatewayPolicyMiddleware } from './lib/gateway-policy.js';
 import { modelMaskMiddleware } from './lib/model-mask.js';
 
@@ -210,6 +211,8 @@ export function createApp(config?: Config) {
 
     next();
   });
+  // The /chat page runs Python (Pyodide): see lib/chat-csp.ts.
+  app.use(chatPageCsp);
   // Forgive a doubled `/v1` prefix (#1956). Anthropic-style clients (Claude
   // Desktop's gateway, Claude Code, the Anthropic SDK) append `/v1/...` to the
   // base URL themselves, so a user who pastes the OpenAI-style base URL

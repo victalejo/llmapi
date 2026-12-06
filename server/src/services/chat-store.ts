@@ -20,6 +20,8 @@ export type ChatRole = 'user' | 'assistant';
 export interface MessageMeta {
   tools?: Array<{ name: string; label: string; ok: boolean }>;
   sources?: Array<{ title: string; url: string }>;
+  /** Python the answer ran in the user's browser, with what it printed. */
+  python?: Array<{ code: string; output: string; error: string | null; images: string[] }>;
   /** Project documents the answer was given excerpts of. */
   documents?: Array<{ id: number; name: string }>;
 }

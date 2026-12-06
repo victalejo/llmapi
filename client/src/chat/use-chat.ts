@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChatApiError,
   chatApi,
@@ -11,6 +11,7 @@ import {
   type ToolActivity,
 } from './chat-api'
 import { S } from './chat-strings'
+import { PythonRunner } from './python-runner'
 
 // State and actions of the chat screen: the conversation list, the open
 // conversation, the chosen model and the answer being streamed.
@@ -124,6 +125,11 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     setError(null)
   }, [streaming])
 
+  // Python runs in this browser when the server says where Pyodide lives.
+  const pyodideBase = me.tools?.pyodideBase
+  const runner = useMemo(() => (pyodideBase ? new PythonRunner(pyodideBase) : null), [pyodideBase])
+  useEffect(() => () => runner?.reset(), [runner])
+
   const runStream = useCallback(async (conv: Conversation, content?: string) => {
     busyRef.current = true
     const controller = new AbortController()
@@ -144,6 +150,8 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
           ? withMessage(current, localMessage('assistant', event.message, conv.model, true))
           : current)
         setStreaming(null)
+      } else if (event.type === 'python') {
+        void runPython(event.runId, event.code)
       } else if (event.type === 'tool') {
         const { id, label, state } = event
         setActivity(list => (list.some(a => a.id === id)
@@ -154,8 +162,27 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
         setActive(current => current && current.id === conv.id ? { ...current, title: event.title } : current)
       }
     }
+    // Runs code the model sent and hands the result back to the waiting turn.
+    const runPython = async (runId: string, code: string) => {
+      if (!runner) return
+      const result = await runner.run(code, controller.signal)
+      if (controller.signal.aborted) return
+      try {
+        await chatApi.pythonResult(apiKey, conv.id, { runId, ...result })
+      } catch {
+        // The turn gave up waiting; it already told the model.
+      }
+    }
     try {
-      await streamReply({ key: apiKey, conversationId: conv.id, content, model: conv.model, signal: controller.signal, onEvent })
+      await streamReply({
+        key: apiKey,
+        conversationId: conv.id,
+        content,
+        model: conv.model,
+        python: runner !== null,
+        signal: controller.signal,
+        onEvent,
+      })
     } catch (err) {
       if (controller.signal.aborted) {
         if (text) setActive(current => current && current.id === conv.id ? withMessage(current, localMessage('assistant', text, conv.model)) : current)
@@ -177,7 +204,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
         // Keep the local copy; the next selection reloads it.
       }
     }
-  }, [apiKey, fail, refreshList])
+  }, [apiKey, fail, refreshList, runner])
 
   const send = useCallback(async (content: string) => {
     const text = content.trim()

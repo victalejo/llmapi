@@ -14,7 +14,8 @@ export interface ChatMe {
   name: string
   brand: string
   models: ChatModel[]
-  tools?: { webSearch: boolean }
+  /** pyodideBase: where the page loads Python from (absent: no Python). */
+  tools?: { webSearch: boolean; pyodideBase?: string }
 }
 
 /** What an answer used: the tools it called and the web pages it drew on. */
@@ -22,6 +23,15 @@ export interface MessageMeta {
   tools?: Array<{ name: string; label: string; ok: boolean }>
   sources?: Array<{ title: string; url: string }>
   documents?: Array<{ id: number; name: string }>
+  /** Python the answer ran in this browser, with what it printed. */
+  python?: PythonRun[]
+}
+
+export interface PythonRun {
+  code: string
+  output: string
+  error: string | null
+  images: string[]
 }
 
 export interface StoredMessage {
@@ -155,6 +165,8 @@ export const chatApi = {
   memories: (key: string) => request<{ memories: Memory[] }>(key, 'GET', '/memories'),
   forget: (key: string, id: number) => request<void>(key, 'DELETE', `/memories/${id}`),
   forgetAll: (key: string) => request<void>(key, 'DELETE', '/memories'),
+  pythonResult: (key: string, conversationId: number, result: { runId: string; output: string; error: string | null; images: string[] }) =>
+    request<void>(key, 'POST', `/conversations/${conversationId}/python-result`, result),
   projects: (key: string) => request<{ projects: ProjectSummary[] }>(key, 'GET', '/projects'),
   project: (key: string, id: number) => request<Project>(key, 'GET', `/projects/${id}`),
   createProject: (key: string, name: string) => request<Project>(key, 'POST', '/projects', { name }),
@@ -173,6 +185,8 @@ export type StreamEvent =
   | { type: 'error'; message: string }
   | { type: 'title'; title: string }
   | ({ type: 'tool' } & ToolActivity)
+  /** The model asks this page to run Python; post the result to python-result. */
+  | { type: 'python'; runId: string; code: string }
 
 const TOOL_STATES: readonly string[] = ['running', 'done', 'failed']
 
@@ -200,6 +214,8 @@ export function parseSseBuffer(buffer: string): { events: StreamEvent[]; rest: s
     else if (name === 'title' && typeof data.title === 'string') events.push({ type: 'title', title: data.title })
     else if (name === 'tool' && typeof data.id === 'string' && typeof data.label === 'string' && TOOL_STATES.includes(String(data.state))) {
       events.push({ type: 'tool', id: data.id, label: data.label, state: data.state as ToolState })
+    } else if (name === 'python' && typeof data.runId === 'string' && typeof data.code === 'string') {
+      events.push({ type: 'python', runId: data.runId, code: data.code })
     }
   }
   return { events, rest }
@@ -211,6 +227,8 @@ interface StreamOptions {
   /** Message to send; omit to regenerate the last answer. */
   content?: string
   model?: string | null
+  /** This page can run Python: the model gets run_python. */
+  python?: boolean
   signal: AbortSignal
   onEvent: (event: StreamEvent) => void
 }
@@ -223,7 +241,11 @@ export async function streamReply(opts: StreamOptions): Promise<void> {
     method: 'POST',
     signal: opts.signal,
     headers: { Authorization: `Bearer ${opts.key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(opts.content === undefined ? { model: opts.model } : { content: opts.content, model: opts.model }),
+    body: JSON.stringify({
+      ...(opts.content === undefined ? {} : { content: opts.content }),
+      model: opts.model,
+      ...(opts.python ? { python: true } : {}),
+    }),
   })
   if (!res.ok || !res.body) throw await errorOf(res)
   const reader = res.body.getReader()

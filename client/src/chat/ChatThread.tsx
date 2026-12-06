@@ -6,6 +6,7 @@ import { Markdown } from '@/components/markdown'
 import { cn } from '@/lib/utils'
 import type { ChatModel, MessageMeta, StoredMessage, ToolActivity } from './chat-api'
 import { S } from './chat-strings'
+import { PythonRuns } from './PythonRuns'
 
 interface ChatThreadProps {
   userName: string
@@ -95,6 +96,7 @@ function Bubble({ message }: { message: StoredMessage }) {
   return (
     <div className={cn('group/msg', message.isError && 'rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive')}>
       {message.isError ? <p className="text-sm">{message.content}</p> : <Markdown>{message.content}</Markdown>}
+      {!message.isError && <PythonRuns runs={message.meta?.python} />}
       {!message.isError && <Sources meta={message.meta} />}
       {!message.isError && <UsedDocuments meta={message.meta} />}
       {!message.isError && (

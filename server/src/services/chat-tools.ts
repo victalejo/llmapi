@@ -3,6 +3,21 @@ import { addMemory } from './chat-memory.js';
 import { runSearch, searchAvailable } from './search.js';
 import { readUrl, UrlReadError } from './url-reader.js';
 import type { MessageMeta } from './chat-store.js';
+import {
+  MAX_CODE_LENGTH,
+  MAX_IMAGE_LENGTH,
+  MAX_IMAGES,
+  MAX_IMAGES_PER_TURN,
+  MAX_PYTHON_RUNS_PER_TURN,
+  MAX_STORED_OUTPUT,
+  pythonOutputForModel,
+  RUN_PYTHON,
+  type PythonResult,
+  type PythonRun,
+} from './chat-python.js';
+
+/** Runs code in the user's browser and waits for its result (routes/chat-turn.ts). */
+export type PythonRunner = (callId: string, code: string, signal: AbortSignal) => Promise<PythonResult>;
 
 // The tools the /chat assistant can use. The server runs them itself (the
 // user's browser never sees a tool call): search the web, read a web page,
@@ -82,8 +97,9 @@ const SAVE_MEMORY: ChatToolDefinition = {
   },
 };
 
-export function chatTools(deps: Pick<ToolDeps, 'searchReady'> = defaultDeps): ChatToolDefinition[] {
-  return deps.searchReady() ? [WEB_SEARCH, READ_URL, SAVE_MEMORY] : [READ_URL, SAVE_MEMORY];
+export function chatTools(deps: Pick<ToolDeps, 'searchReady'> = defaultDeps, python = false): ChatToolDefinition[] {
+  const base = deps.searchReady() ? [WEB_SEARCH, READ_URL, SAVE_MEMORY] : [READ_URL, SAVE_MEMORY];
+  return python ? [...base, RUN_PYTHON] : base;
 }
 
 export const TOOLS_PROMPT = [
@@ -140,6 +156,7 @@ export function describeCall(call: ChatToolCall): string {
     case 'web_search': return `Buscando: ${clip(stringArg(args, 'query'), 80)}`;
     case 'read_url': return `Leyendo: ${clip(stringArg(args, 'url'), 120)}`;
     case 'save_memory': return `Recordando: ${clip(stringArg(args, 'fact'), 80)}`;
+    case 'run_python': return 'Ejecutando Python';
     default: return call.function.name;
   }
 }
@@ -164,16 +181,19 @@ export class ToolSession {
   private readonly sources = new Map<string, { title: string; url: string }>();
   private calls = 0;
   private saves = 0;
+  private readonly pythonRuns: PythonRun[] = [];
   private webContentSeen = false;
 
   /**
    * @param webInHistory an earlier answer of the conversation used web content
+   * @param python runs code in the user's browser; null when the client cannot
    */
   constructor(
     private readonly owner: number,
     userTexts: string[],
     private readonly deps: ToolDeps = defaultDeps,
     webInHistory = false,
+    private readonly python: PythonRunner | null = null,
   ) {
     this.allowedLinks = new Set(userTexts.flatMap(linksIn));
     this.webContentSeen = webInHistory;
@@ -193,7 +213,11 @@ export class ToolSession {
 
   meta(): MessageMeta | null {
     if (this.usedTools.length === 0) return null;
-    return { tools: this.usedTools, sources: [...this.sources.values()].slice(0, 10) };
+    return {
+      tools: this.usedTools,
+      sources: [...this.sources.values()].slice(0, 10),
+      ...(this.pythonRuns.length > 0 ? { python: this.pythonRuns } : {}),
+    };
   }
 
   private outcomeOf(call: ChatToolCall, signal: AbortSignal): Promise<Outcome> | Outcome {
@@ -202,6 +226,7 @@ export class ToolSession {
       case 'web_search': return this.webSearch(stringArg(args, 'query'), signal);
       case 'read_url': return this.readPage(stringArg(args, 'url'), signal);
       case 'save_memory': return this.saveMemory(stringArg(args, 'fact'));
+      case 'run_python': return this.runPython(call.id, typeof args.code === 'string' ? args.code : '', signal);
       default: return failed(`la herramienta ${call.function.name} no existe.`);
     }
   }
@@ -246,6 +271,27 @@ export class ToolSession {
     } catch (err) {
       return failed(err instanceof UrlReadError ? err.message : 'No se pudo leer la página.');
     }
+  }
+
+  private async runPython(callId: string, code: string, signal: AbortSignal): Promise<Outcome> {
+    if (!this.python) return failed('ejecutar código no está disponible aquí.');
+    if (!code.trim()) return failed('falta el código.');
+    if (code.length > MAX_CODE_LENGTH) return failed(`el código pasa de ${MAX_CODE_LENGTH} caracteres.`);
+    if (this.pythonRuns.length >= MAX_PYTHON_RUNS_PER_TURN) {
+      return failed('ya ejecutaste suficiente código en esta respuesta; responde con lo que tienes.');
+    }
+    const result = await this.python(callId, code, signal);
+    const kept = this.pythonRuns.reduce((n, run) => n + run.images.length, 0);
+    const images = result.images
+      .filter(src => src.startsWith('data:image/png;base64,') && src.length <= MAX_IMAGE_LENGTH)
+      .slice(0, Math.max(0, Math.min(MAX_IMAGES, MAX_IMAGES_PER_TURN - kept)));
+    this.pythonRuns.push({
+      code,
+      output: result.output.slice(0, MAX_STORED_OUTPUT),
+      error: result.error ? result.error.slice(0, 5000) : null,
+      images,
+    });
+    return { output: pythonOutputForModel({ ...result, images }), ok: !result.error, sources: [] };
   }
 
   private saveMemory(fact: string): Outcome {

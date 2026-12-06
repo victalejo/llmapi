@@ -67,5 +67,10 @@ export const S = {
   moreProblems: (n: number) => `…y ${n} más.`,
   usedDocuments: 'Documentos',
   chars: (n: number) => `${n.toLocaleString('es')} caracteres`,
+  pythonRan: (n: number) => (n ? `Código ejecutado (${n})` : 'Código ejecutado'),
+  pythonFailed: (n: number) => (n ? `El código falló (${n})` : 'El código falló'),
+  pythonOutput: 'Salida',
+  pythonFigure: (n: number) => `Figura ${n} generada con Python`,
+  show: 'Ver',
   disclaimer: 'Las respuestas pueden contener errores. Verifica lo importante.',
 } as const
