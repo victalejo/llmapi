@@ -14,6 +14,13 @@ export interface ChatMe {
   name: string
   brand: string
   models: ChatModel[]
+  tools?: { webSearch: boolean }
+}
+
+/** What an answer used: the tools it called and the web pages it drew on. */
+export interface MessageMeta {
+  tools?: Array<{ name: string; label: string; ok: boolean }>
+  sources?: Array<{ title: string; url: string }>
 }
 
 export interface StoredMessage {
@@ -23,6 +30,22 @@ export interface StoredMessage {
   model: string | null
   isError: boolean
   createdAt: number
+  meta?: MessageMeta
+}
+
+export interface Memory {
+  id: number
+  content: string
+  createdAt: number
+}
+
+export type ToolState = 'running' | 'done' | 'failed'
+
+/** A tool call of the answer being streamed. */
+export interface ToolActivity {
+  id: string
+  label: string
+  state: ToolState
 }
 
 export interface ConversationSummary {
@@ -103,6 +126,9 @@ export const chatApi = {
   create: (key: string, model: string | null) => request<Conversation>(key, 'POST', '/conversations', { model }),
   rename: (key: string, id: number, title: string) => request<Conversation>(key, 'PATCH', `/conversations/${id}`, { title }),
   remove: (key: string, id: number) => request<void>(key, 'DELETE', `/conversations/${id}`),
+  memories: (key: string) => request<{ memories: Memory[] }>(key, 'GET', '/memories'),
+  forget: (key: string, id: number) => request<void>(key, 'DELETE', `/memories/${id}`),
+  forgetAll: (key: string) => request<void>(key, 'DELETE', '/memories'),
 }
 
 export type StreamEvent =
@@ -110,6 +136,9 @@ export type StreamEvent =
   | { type: 'done'; message: StoredMessage }
   | { type: 'error'; message: string }
   | { type: 'title'; title: string }
+  | ({ type: 'tool' } & ToolActivity)
+
+const TOOL_STATES: readonly string[] = ['running', 'done', 'failed']
 
 /**
  * Splits an SSE buffer into complete events and the unfinished tail. Pure, so
@@ -133,6 +162,9 @@ export function parseSseBuffer(buffer: string): { events: StreamEvent[]; rest: s
     else if (name === 'done' && data.message) events.push({ type: 'done', message: data.message as StoredMessage })
     else if (name === 'error' && typeof data.message === 'string') events.push({ type: 'error', message: data.message })
     else if (name === 'title' && typeof data.title === 'string') events.push({ type: 'title', title: data.title })
+    else if (name === 'tool' && typeof data.id === 'string' && typeof data.label === 'string' && TOOL_STATES.includes(String(data.state))) {
+      events.push({ type: 'tool', id: data.id, label: data.label, state: data.state as ToolState })
+    }
   }
   return { events, rest }
 }

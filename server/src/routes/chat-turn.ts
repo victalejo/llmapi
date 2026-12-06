@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import type { ChatMessage } from '@freellmapi/shared/types.js';
 import {
   appendMessage,
   dropTrailingAssistant,
@@ -6,8 +7,23 @@ import {
   historyForModel,
   updateConversation,
   type Conversation,
+  type MessageMeta,
 } from '../services/chat-store.js';
-import { relayChat, type RelayResult } from '../services/chat-relay.js';
+import { relayChat, type RelayOptions, type RelayResult } from '../services/chat-relay.js';
+import { memoryPrompt } from '../services/chat-memory.js';
+import {
+  chatTools,
+  describeCall,
+  MAX_CALLS_PER_ROUND,
+  MAX_TOOL_ROUNDS,
+  TOOLS_PROMPT,
+  ToolSession,
+} from '../services/chat-tools.js';
+
+const EMPTY_ANSWER = 'El modelo no dio una respuesta. Puedes regenerarla.';
+
+/** The gateway's refusal when no enabled model can call tools (routes/proxy.ts). */
+const isNoToolModelError = (message: string): boolean => /tool-capable|tool-calling/i.test(message);
 import { cleanGeneratedTitle, TITLE_MAX_TOKENS, TITLE_PROMPT } from '../services/chat-title.js';
 
 // One answer turn of the /chat API: streams the model's reply as SSE, stores
@@ -46,11 +62,11 @@ function writeEvent(res: Response, event: string, data: unknown): void {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-function storeResult(opts: TurnOptions, result: RelayResult, res: Response): void {
+function storeResult(opts: TurnOptions, result: RelayResult, meta: MessageMeta | null, res: Response): void {
   const { conv, regenerate } = opts;
   if (result.ok) {
     if (regenerate) dropTrailingAssistant(conv.id);
-    const message = appendMessage(conv.id, { role: 'assistant', content: result.content, model: conv.model });
+    const message = appendMessage(conv.id, { role: 'assistant', content: result.content, model: conv.model, meta });
     writeEvent(res, 'done', { message });
     return;
   }
@@ -59,7 +75,7 @@ function storeResult(opts: TurnOptions, result: RelayResult, res: Response): voi
     if (!result.aborted) writeEvent(res, 'error', { message: result.message });
     return;
   }
-  if (result.partial) appendMessage(conv.id, { role: 'assistant', content: result.partial, model: conv.model });
+  if (result.partial) appendMessage(conv.id, { role: 'assistant', content: result.partial, model: conv.model, meta });
   if (!result.aborted) {
     const stored = appendMessage(conv.id, { role: 'assistant', content: result.message, model: conv.model, isError: true });
     writeEvent(res, 'error', { message: result.message, stored });
@@ -78,16 +94,14 @@ export async function runTurn(req: Request, res: Response, opts: TurnOptions): P
   const { conv, token, owner } = opts;
 
   try {
-    const result = await relayChat({
+    const { result, meta } = await answerWithTools(res, opts, {
       port,
       token,
       model: conv.model,
-      messages: historyForModel(conv.id, undefined, opts.uptoId),
       signal: controller.signal,
       clientIp: req.ip,
-      onDelta: text => writeEvent(res, 'delta', { text }),
     });
-    storeResult(opts, result, res);
+    storeResult(opts, result, meta, res);
 
     if (result.ok && opts.first && !controller.signal.aborted) {
       const title = await generateTitle(port, token, conv.model, opts.first.message, controller.signal, req.ip);
@@ -104,6 +118,73 @@ export async function runTurn(req: Request, res: Response, opts: TurnOptions): P
     writeEvent(res, 'error', { message: 'No se pudo guardar la respuesta.' });
   } finally {
     if (!res.writableEnded) res.end();
+  }
+}
+
+type RelayBase = Pick<RelayOptions, 'port' | 'token' | 'model' | 'signal' | 'clientIp'>;
+
+/**
+ * The answer, with the tools: the model may call tools for up to
+ * MAX_TOOL_ROUNDS rounds; the server runs them and hands the results back.
+ * The user sees the text of every round as it streams, plus a `tool` event
+ * per call. Returns everything shown as the answer's content.
+ */
+async function answerWithTools(
+  res: Response,
+  opts: TurnOptions,
+  base: RelayBase,
+): Promise<{ result: RelayResult; meta: MessageMeta | null }> {
+  const history = historyForModel(opts.conv.id, undefined, opts.uptoId);
+  const memory = memoryPrompt(opts.owner);
+  const system = (withTools: boolean): ChatMessage => ({
+    role: 'system',
+    content: [withTools ? TOOLS_PROMPT : '', memory].filter(Boolean).join('\n\n'),
+  });
+  const userTexts = history.filter(m => m.role === 'user').map(m => String(m.content));
+  const session = new ToolSession(opts.owner, userTexts);
+  const messages: ChatMessage[] = [system(true), ...history];
+  const tools = chatTools();
+  let shown = '';
+  let separate = false;
+  const onDelta = (text: string) => {
+    // Text of a later round starts on its own paragraph.
+    const piece = separate && shown ? `\n\n${text}` : text;
+    separate = false;
+    shown += piece;
+    writeEvent(res, 'delta', { text: piece });
+  };
+  const failure = (message: string, aborted = false): { result: RelayResult; meta: MessageMeta | null } =>
+    ({ result: { ok: false, message, partial: shown, aborted }, meta: session.meta() });
+
+  for (let round = 0; ; round++) {
+    const offerTools = round < MAX_TOOL_ROUNDS;
+    separate = round > 0;
+    let result = await relayChat({ ...base, messages, onDelta, ...(offerTools ? { tools } : {}) });
+    // No enabled model can call tools: answer without them (and without
+    // telling the model it has them).
+    if (!result.ok && round === 0 && !result.aborted && !result.partial && isNoToolModelError(result.message)) {
+      const plain = memory ? [system(false), ...history] : history;
+      result = await relayChat({ ...base, messages: plain, onDelta });
+    }
+    if (!result.ok) return failure(result.message, result.aborted);
+
+    const calls = offerTools ? result.toolCalls.slice(0, MAX_CALLS_PER_ROUND) : [];
+    if (calls.length === 0) {
+      if (!shown.trim()) return failure(EMPTY_ANSWER);
+      return { result: { ok: true, content: shown, toolCalls: [] }, meta: session.meta() };
+    }
+
+    messages.push({ role: 'assistant', content: result.content, tool_calls: calls });
+    for (const call of calls) {
+      // A departed user: run nothing more (a memory they never saw saved).
+      if (base.signal.aborted) return failure('', true);
+      const label = describeCall(call);
+      writeEvent(res, 'tool', { id: call.id, label, state: 'running' });
+      const run = await session.run(call, base.signal);
+      writeEvent(res, 'tool', { id: call.id, label, state: run.ok ? 'done' : 'failed' });
+      messages.push({ role: 'tool', tool_call_id: call.id, content: run.output });
+    }
+    if (base.signal.aborted) return failure('', true);
   }
 }
 

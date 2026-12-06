@@ -25,4 +25,12 @@ describe('parseSseBuffer', () => {
     const buffer = 'event: delta\ndata: {not json}\n\nevent: ping\ndata: {}\n\n'
     expect(parseSseBuffer(buffer).events).toEqual([])
   })
+
+  it('reads tool events and drops ones with an unknown state', () => {
+    const buffer = 'event: tool\ndata: {"id":"c1","label":"Buscando: clima","state":"running"}\n\n'
+      + 'event: tool\ndata: {"id":"c1","label":"x","state":"exploded"}\n\n'
+    expect(parseSseBuffer(buffer).events).toEqual([
+      { type: 'tool', id: 'c1', label: 'Buscando: clima', state: 'running' },
+    ])
+  })
 })

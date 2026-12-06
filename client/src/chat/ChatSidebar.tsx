@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { LogOut, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react'
+import { Brain, LogOut, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ConversationSummary } from './chat-api'
@@ -16,6 +16,7 @@ interface ChatSidebarProps {
   onRename: (id: number, title: string) => void
   onDelete: (id: number) => void
   onLogout: () => void
+  onMemory: () => void
 }
 
 interface RowProps {
@@ -111,10 +112,15 @@ export function ChatSidebar(props: ChatSidebarProps) {
         ))}
       </nav>
       <div className="flex items-center justify-between gap-2 border-t p-3 text-sm">
-        <span className="truncate text-muted-foreground">{props.userName}</span>
-        <Button size="sm" variant="ghost" onClick={props.onLogout}>
-          <LogOut /> {S.logout}
-        </Button>
+        <span className="min-w-0 truncate text-muted-foreground">{props.userName}</span>
+        <span className="flex shrink-0 gap-1">
+          <Button size="sm" variant="ghost" onClick={props.onMemory}>
+            <Brain /> {S.memory}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={props.onLogout}>
+            <LogOut /> {S.logout}
+          </Button>
+        </span>
       </div>
     </aside>
   )

@@ -16,6 +16,12 @@ export const MAX_MESSAGES_PER_CONVERSATION = 1000;
 
 export type ChatRole = 'user' | 'assistant';
 
+/** What an answer used: the tools it called and the web pages it drew on. */
+export interface MessageMeta {
+  tools?: Array<{ name: string; label: string; ok: boolean }>;
+  sources?: Array<{ title: string; url: string }>;
+}
+
 export interface StoredMessage {
   id: number;
   role: ChatRole;
@@ -23,6 +29,7 @@ export interface StoredMessage {
   model: string | null;
   isError: boolean;
   createdAt: number;
+  meta?: MessageMeta;
 }
 
 export interface ConversationSummary {
@@ -42,6 +49,7 @@ export interface NewMessage {
   content: string;
   model?: string | null;
   isError?: boolean;
+  meta?: MessageMeta | null;
 }
 
 interface ConversationRow {
@@ -59,6 +67,7 @@ interface MessageRow {
   model: string | null;
   is_error: number;
   created_at_ms: number;
+  meta_json: string | null;
 }
 
 function cleanTitle(title: string | undefined): string {
@@ -74,7 +83,25 @@ function toSummary(row: ConversationRow): ConversationSummary {
   return { id: row.id, title: row.title, model: row.model, createdAt: row.created_at_ms, updatedAt: row.updated_at_ms };
 }
 
+function parseMeta(raw: string | null): MessageMeta | undefined {
+  if (!raw) return undefined;
+  try {
+    const meta = JSON.parse(raw) as unknown;
+    return meta && typeof meta === 'object' ? (meta as MessageMeta) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function serializeMeta(meta: MessageMeta | null | undefined): string | null {
+  if (!meta) return null;
+  const hasTools = (meta.tools?.length ?? 0) > 0;
+  const hasSources = (meta.sources?.length ?? 0) > 0;
+  return hasTools || hasSources ? JSON.stringify(meta) : null;
+}
+
 function toMessage(row: MessageRow): StoredMessage {
+  const meta = parseMeta(row.meta_json);
   return {
     id: row.id,
     role: row.role,
@@ -82,6 +109,7 @@ function toMessage(row: MessageRow): StoredMessage {
     model: row.model,
     isError: row.is_error === 1,
     createdAt: row.created_at_ms,
+    ...(meta ? { meta } : {}),
   };
 }
 
@@ -93,7 +121,7 @@ function ownedRow(owner: number, id: number): ConversationRow | undefined {
 
 function messagesOf(conversationId: number): StoredMessage[] {
   const rows = getDb().prepare(
-    'SELECT id, role, content, model, is_error, created_at_ms FROM chat_messages WHERE conversation_id = ? ORDER BY id',
+    'SELECT id, role, content, model, is_error, created_at_ms, meta_json FROM chat_messages WHERE conversation_id = ? ORDER BY id',
   ).all(conversationId) as MessageRow[];
   return rows.map(toMessage);
 }
@@ -150,11 +178,11 @@ export function deleteConversationsOf(owner: number): number {
 export function appendMessage(conversationId: number, message: NewMessage, now = Date.now()): StoredMessage {
   const db = getDb();
   const result = db.prepare(
-    'INSERT INTO chat_messages (conversation_id, role, content, model, is_error, created_at_ms) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(conversationId, message.role, message.content, cleanModel(message.model), message.isError ? 1 : 0, now);
+    'INSERT INTO chat_messages (conversation_id, role, content, model, is_error, created_at_ms, meta_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(conversationId, message.role, message.content, cleanModel(message.model), message.isError ? 1 : 0, now, serializeMeta(message.meta));
   db.prepare('UPDATE chat_conversations SET updated_at_ms = ? WHERE id = ?').run(now, conversationId);
   const row = db.prepare(
-    'SELECT id, role, content, model, is_error, created_at_ms FROM chat_messages WHERE id = ?',
+    'SELECT id, role, content, model, is_error, created_at_ms, meta_json FROM chat_messages WHERE id = ?',
   ).get(Number(result.lastInsertRowid)) as MessageRow;
   return toMessage(row);
 }
