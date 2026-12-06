@@ -63,6 +63,7 @@ import * as clientKeyLimits from '../migrations/20261204_000001_client_key_limit
 import * as requestsClientModel from '../migrations/20261205_000001_requests_client_model.js';
 import * as chatConversations from '../migrations/20261206_000001_chat_conversations.js';
 import * as chatMemories from '../migrations/20261207_000001_chat_memories.js';
+import * as chatProjects from '../migrations/20261208_000001_chat_projects.js';
 
 export interface MigrationModule {
   up(db: Db): void;
@@ -137,6 +138,7 @@ export const CLIENT_KEY_LIMITS_FILENAME = '20261204_000001_client_key_limits.ts'
 export const REQUESTS_CLIENT_MODEL_FILENAME = '20261205_000001_requests_client_model.ts';
 export const CHAT_CONVERSATIONS_FILENAME = '20261206_000001_chat_conversations.ts';
 export const CHAT_MEMORIES_FILENAME = '20261207_000001_chat_memories.ts';
+export const CHAT_PROJECTS_FILENAME = '20261208_000001_chat_projects.ts';
 
 export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: LEGACY_BASELINE_FILENAME, module: legacyBaseline },
@@ -203,4 +205,5 @@ export const DEFAULT_MIGRATIONS: readonly DefaultMigration[] = [
   { filename: REQUESTS_CLIENT_MODEL_FILENAME, module: requestsClientModel },
   { filename: CHAT_CONVERSATIONS_FILENAME, module: chatConversations },
   { filename: CHAT_MEMORIES_FILENAME, module: chatMemories },
+  { filename: CHAT_PROJECTS_FILENAME, module: chatProjects },
 ];

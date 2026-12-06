@@ -21,6 +21,7 @@ export interface ChatMe {
 export interface MessageMeta {
   tools?: Array<{ name: string; label: string; ok: boolean }>
   sources?: Array<{ title: string; url: string }>
+  documents?: Array<{ id: number; name: string }>
 }
 
 export interface StoredMessage {
@@ -52,12 +53,36 @@ export interface ConversationSummary {
   id: number
   title: string
   model: string | null
+  projectId: number | null
   createdAt: number
   updatedAt: number
 }
 
 export interface Conversation extends ConversationSummary {
   messages: StoredMessage[]
+}
+
+export type DocumentStatus = 'indexing' | 'ready' | 'failed'
+
+export interface ProjectDocument {
+  id: number
+  name: string
+  chars: number
+  status: DocumentStatus
+  createdAt: number
+}
+
+export interface ProjectSummary {
+  id: number
+  name: string
+  instructions: string
+  documentCount: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface Project extends ProjectSummary {
+  documents: ProjectDocument[]
 }
 
 export class ChatApiError extends Error {
@@ -123,12 +148,23 @@ export const chatApi = {
   me: (key: string) => request<ChatMe>(key, 'GET', '/me'),
   list: (key: string) => request<{ conversations: ConversationSummary[] }>(key, 'GET', '/conversations'),
   get: (key: string, id: number) => request<Conversation>(key, 'GET', `/conversations/${id}`),
-  create: (key: string, model: string | null) => request<Conversation>(key, 'POST', '/conversations', { model }),
+  create: (key: string, model: string | null, projectId: number | null = null) =>
+    request<Conversation>(key, 'POST', '/conversations', projectId ? { model, projectId } : { model }),
   rename: (key: string, id: number, title: string) => request<Conversation>(key, 'PATCH', `/conversations/${id}`, { title }),
   remove: (key: string, id: number) => request<void>(key, 'DELETE', `/conversations/${id}`),
   memories: (key: string) => request<{ memories: Memory[] }>(key, 'GET', '/memories'),
   forget: (key: string, id: number) => request<void>(key, 'DELETE', `/memories/${id}`),
   forgetAll: (key: string) => request<void>(key, 'DELETE', '/memories'),
+  projects: (key: string) => request<{ projects: ProjectSummary[] }>(key, 'GET', '/projects'),
+  project: (key: string, id: number) => request<Project>(key, 'GET', `/projects/${id}`),
+  createProject: (key: string, name: string) => request<Project>(key, 'POST', '/projects', { name }),
+  updateProject: (key: string, id: number, patch: { name?: string; instructions?: string }) =>
+    request<Project>(key, 'PATCH', `/projects/${id}`, patch),
+  removeProject: (key: string, id: number) => request<void>(key, 'DELETE', `/projects/${id}`),
+  addDocument: (key: string, projectId: number, doc: { name: string; content: string }) =>
+    request<ProjectDocument>(key, 'POST', `/projects/${projectId}/documents`, doc),
+  removeDocument: (key: string, projectId: number, id: number) =>
+    request<void>(key, 'DELETE', `/projects/${projectId}/documents/${id}`),
 }
 
 export type StreamEvent =

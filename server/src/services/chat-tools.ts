@@ -250,7 +250,7 @@ export class ToolSession {
 
   private saveMemory(fact: string): Outcome {
     if (this.webContentSeen) {
-      return failed('no se guardan recuerdos en una conversación que usó contenido de la web; si el usuario quiere que recuerdes algo, que lo diga en un chat nuevo.');
+      return failed('no se guardan recuerdos en una conversación que usó contenido de la web o de documentos; si el usuario quiere que recuerdes algo, que lo diga en un chat nuevo.');
     }
     if (this.saves >= MAX_SAVES_PER_TURN) return failed('ya guardaste suficientes datos en esta respuesta.');
     const result = this.deps.remember(this.owner, fact);
