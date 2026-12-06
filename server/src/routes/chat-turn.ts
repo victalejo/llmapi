@@ -27,6 +27,8 @@ const EMPTY_ANSWER = 'El modelo no dio una respuesta. Puedes regenerarla.';
 /** The gateway's refusal when no enabled model can call tools (routes/proxy.ts). */
 const isNoToolModelError = (message: string): boolean => /tool-capable|tool-calling/i.test(message);
 import { cleanGeneratedTitle, TITLE_MAX_TOKENS, TITLE_PROMPT } from '../services/chat-title.js';
+import { awaitPythonResult, PYTHON_PROMPT } from '../services/chat-python.js';
+import { randomUUID } from 'node:crypto';
 
 // One answer turn of the /chat API: streams the model's reply as SSE, stores
 // it, and on a first exchange names the conversation. See routes/chat.ts for
@@ -42,6 +44,8 @@ export interface TurnOptions {
   uptoId: number;
   /** On a first exchange: the opening message and the fallback title it got. */
   first: { message: string; fallbackTitle: string } | null;
+  /** The page runs Python in the browser: offer run_python. */
+  python?: boolean;
 }
 
 // Conversations with a turn running. One turn at a time per conversation: two
@@ -141,7 +145,9 @@ async function answerWithTools(
   const project = await projectContext(opts.owner, opts.conv.projectId, history);
   const system = (withTools: boolean): ChatMessage => ({
     role: 'system',
-    content: [withTools ? TOOLS_PROMPT : '', project?.prompt ?? '', memory].filter(Boolean).join('\n\n'),
+    content: [withTools ? TOOLS_PROMPT : '', withTools && opts.python ? PYTHON_PROMPT : '', project?.prompt ?? '', memory]
+      .filter(Boolean)
+      .join('\n\n'),
   });
   const documents = project?.documents ?? [];
   // What the answer used: the tools of the session and the project documents.
@@ -153,9 +159,17 @@ async function answerWithTools(
   const userTexts = history.filter(m => m.role === 'user').map(m => String(m.content));
   // Document excerpts are untrusted like web pages: they block save_memory too.
   const untrusted = usedWebContent(opts.conv.id, opts.uptoId) || (project?.documents.length ?? 0) > 0;
-  const session = new ToolSession(opts.owner, userTexts, undefined, untrusted);
+  // run_python: the browser runs the code and posts the result back.
+  const python = opts.python
+    ? (_callId: string, code: string, signal: AbortSignal) => {
+      const runId = randomUUID();
+      writeEvent(res, 'python', { runId, code });
+      return awaitPythonResult(opts.conv.id, runId, signal);
+    }
+    : null;
+  const session = new ToolSession(opts.owner, userTexts, undefined, untrusted, python);
   const messages: ChatMessage[] = [system(true), ...history];
-  const tools = chatTools();
+  const tools = chatTools(undefined, opts.python === true);
   let shown = '';
   let separate = false;
   const onDelta = (text: string) => {

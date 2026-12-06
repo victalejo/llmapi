@@ -490,3 +490,57 @@ describe('chat api: projects', () => {
     expect((await call('GET', `/chat/api/conversations/${conv.id}`, key)).body.projectId).toBeNull();
   });
 });
+
+describe('chat api: python in the browser', () => {
+  /** Sends a message and answers each `python` event with `reply` while the stream is open. */
+  async function turnWithPython(key: string, convId: number, content: string, reply: (code: string) => unknown) {
+    const res = await origFetch(`${baseUrl}/chat/api/conversations/${convId}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ content, python: true }),
+    });
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    let handled = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      const runs = parseSse(text.split('\n\n').slice(0, -1).join('\n\n') + '\n\n').filter(e => e.event === 'python');
+      for (const run of runs.slice(handled)) {
+        handled++;
+        const posted = await call('POST', `/chat/api/conversations/${convId}/python-result`, key, { runId: run.data.runId, ...(reply(run.data.code) as object) });
+        expect(posted.status).toBe(204);
+      }
+    }
+    return parseSse(text);
+  }
+
+  it('sends the code to the page, waits for its output and continues the answer', async () => {
+    const { key } = createClientKey();
+    upstreamScript = [() => toolCallSse('run_python', { code: 'print(2**10)' }, 'Calculo.')];
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    const events = await turnWithPython(key, conv.id, '¿Cuánto es 2 a la 10?', () => ({ output: '1024\n', error: null, images: [] }));
+
+    expect(events.find(e => e.event === 'python')!.data.code).toBe('print(2**10)');
+    const done = events.find(e => e.event === 'done')!.data.message;
+    expect(done.meta.python).toEqual([{ code: 'print(2**10)', output: '1024\n', error: null, images: [] }]);
+    const second = upstreamBodies.filter(b => b.stream).at(1) as { messages: Array<Record<string, any>> };
+    expect(second.messages.at(-1)).toMatchObject({ role: 'tool', content: '1024\n' });
+    const first = upstreamBodies.filter(b => b.stream).at(0) as { tools: Array<{ function: { name: string } }> };
+    expect(first.tools.map(t => t.function.name)).toContain('run_python');
+  });
+
+  it('offers run_python only to a page that can run it, and refuses stray results', async () => {
+    const { key } = createClientKey();
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'hola' });
+    const body = upstreamBodies.find(b => b.stream) as { tools?: Array<{ function: { name: string } }> };
+    expect((body.tools ?? []).map(t => t.function.name)).not.toContain('run_python');
+    const stray = await call('POST', `/chat/api/conversations/${conv.id}/python-result`, key, { runId: 'nope', output: '', error: null, images: [] });
+    expect(stray.status).toBe(404);
+    const other = createClientKey();
+    expect((await call('POST', `/chat/api/conversations/${conv.id}/python-result`, other.key, { runId: 'nope', output: '', error: null, images: [] })).status).toBe(404);
+  });
+});
