@@ -49,11 +49,13 @@ export function workerSource(base: string): string {
 const BASE = ${JSON.stringify(base)};
 const realFetch = self.fetch.bind(self);
 self.fetch = (input, init) => {
-  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-  if (!new URL(url, BASE).href.startsWith(BASE)) return Promise.reject(new Error('Sin acceso a internet desde Python.'));
-  return realFetch(input, { ...init, redirect: 'error' });
+  // Normalized the way fetch itself reads its arguments, then checked.
+  let request;
+  try { request = new Request(input, init); } catch (err) { return Promise.reject(err); }
+  if (!request.url.startsWith(BASE)) return Promise.reject(new Error('Sin acceso a internet desde Python.'));
+  return realFetch(new Request(request, { redirect: 'error' }));
 };
-for (const name of ['XMLHttpRequest', 'WebSocket', 'EventSource']) {
+for (const name of ['XMLHttpRequest', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker']) {
   try { Object.defineProperty(self, name, { value: undefined }); } catch {}
 }
 const { loadPyodide } = await import(BASE + 'pyodide.mjs');

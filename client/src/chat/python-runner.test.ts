@@ -13,7 +13,8 @@ describe('python in the chat stream', () => {
     const source = workerSource(base)
     expect(source).toContain(`const BASE = ${JSON.stringify(base)}`)
     expect(source).toContain("import(BASE + 'pyodide.mjs')")
-    expect(source).toContain("'XMLHttpRequest', 'WebSocket', 'EventSource'")
+    expect(source).toContain("'XMLHttpRequest', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker'")
+    expect(source).toContain('new Request(input, init)')
     expect(source).toContain('Sin acceso a internet desde Python.')
     // The source is valid JavaScript (an async module body).
     const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor
