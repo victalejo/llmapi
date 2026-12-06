@@ -6,6 +6,7 @@ import {
   getConversation,
   historyForModel,
   updateConversation,
+  usedWebContent,
   type Conversation,
   type MessageMeta,
 } from '../services/chat-store.js';
@@ -141,7 +142,7 @@ async function answerWithTools(
     content: [withTools ? TOOLS_PROMPT : '', memory].filter(Boolean).join('\n\n'),
   });
   const userTexts = history.filter(m => m.role === 'user').map(m => String(m.content));
-  const session = new ToolSession(opts.owner, userTexts);
+  const session = new ToolSession(opts.owner, userTexts, undefined, usedWebContent(opts.conv.id, opts.uptoId));
   const messages: ChatMessage[] = [system(true), ...history];
   const tools = chatTools();
   let shown = '';

@@ -12,8 +12,9 @@ import type { MessageMeta } from './chat-store.js';
 // (prompt injection). The rules that keep those from doing harm:
 // - read_url only reads links the user wrote, or that a search of this turn
 //   returned: a planted "read https://evil/?data=…" cannot carry data out.
-// - save_memory is refused once web content entered the turn, and saves at
-//   most MAX_SAVES_PER_TURN facts: a page cannot plant or flood memories.
+// - save_memory is refused once web content entered the conversation (this
+//   turn or an earlier answer, whose text the model still reads), and saves
+//   at most MAX_SAVES_PER_TURN facts: a page cannot plant or flood memories.
 // - Every turn has a budget of MAX_CALLS_PER_TURN tool calls.
 
 export const MAX_TOOL_ROUNDS = 4;
@@ -165,12 +166,17 @@ export class ToolSession {
   private saves = 0;
   private webContentSeen = false;
 
+  /**
+   * @param webInHistory an earlier answer of the conversation used web content
+   */
   constructor(
     private readonly owner: number,
     userTexts: string[],
     private readonly deps: ToolDeps = defaultDeps,
+    webInHistory = false,
   ) {
     this.allowedLinks = new Set(userTexts.flatMap(linksIn));
+    this.webContentSeen = webInHistory;
   }
 
   async run(call: ChatToolCall, signal: AbortSignal): Promise<ToolRun> {
@@ -243,7 +249,9 @@ export class ToolSession {
   }
 
   private saveMemory(fact: string): Outcome {
-    if (this.webContentSeen) return failed('no se guardan recuerdos en una respuesta que usó contenido de la web.');
+    if (this.webContentSeen) {
+      return failed('no se guardan recuerdos en una conversación que usó contenido de la web; si el usuario quiere que recuerdes algo, que lo diga en un chat nuevo.');
+    }
     if (this.saves >= MAX_SAVES_PER_TURN) return failed('ya guardaste suficientes datos en esta respuesta.');
     const result = this.deps.remember(this.owner, fact);
     if (!result.ok) return MEMORY_REFUSAL[result.reason];

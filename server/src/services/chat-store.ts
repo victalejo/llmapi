@@ -231,3 +231,19 @@ export function historyForModel(
   `).all(conversationId, uptoId ?? Number.MAX_SAFE_INTEGER, maxMessages) as Array<{ role: ChatRole; content: string }>;
   return rows.reverse().map(m => ({ role: m.role, content: m.content }));
 }
+
+/** Tools whose output is text from the web, which may carry planted instructions. */
+const WEB_TOOLS = ['web_search', 'read_url'];
+
+/**
+ * Whether an answer in this conversation (up to message `uptoId`) used web
+ * content. Such text stays in the history the model reads, so it taints the
+ * rest of the conversation, not only its own turn.
+ */
+export function usedWebContent(conversationId: number, uptoId: number | null = null): boolean {
+  const rows = getDb().prepare(`
+    SELECT meta_json FROM chat_messages
+    WHERE conversation_id = ? AND meta_json IS NOT NULL AND id <= ?
+  `).all(conversationId, uptoId ?? Number.MAX_SAFE_INTEGER) as Array<{ meta_json: string }>;
+  return rows.some(row => parseMeta(row.meta_json)?.tools?.some(t => WEB_TOOLS.includes(t.name)) ?? false);
+}

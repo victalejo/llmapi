@@ -153,30 +153,95 @@ function fetchPinned(url: URL, pinned: ResolvedAddress, signal: AbortSignal): Pr
   });
 }
 
-const BLOCK_TAGS = /<\/(p|div|li|tr|h[1-6]|section|article|header|footer|blockquote|pre)>|<br\s*\/?>/gi;
+// HTML to text in one linear pass with indexOf. Regexes like
+// /<script[\s\S]*?<\/script>/ re-scan to the end of the input from every
+// unclosed opener, so a page made of thousands of "<script" (or "<" without
+// ">") would cost quadratic time; here each search either moves past what it
+// found or ends the scan.
 
-/** Readable text of an HTML document: title first, then the body text. */
-export function htmlToText(html: string): string {
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? '';
-  const body = html
-    .replace(/<(script|style|noscript|svg|template|head)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(BLOCK_TAGS, '\n')
-    .replace(/<[^>]+>/g, ' ');
+/** More HTML than this is not worth turning into text for a model. */
+const MAX_HTML_CHARS = 1_000_000;
+const SKIPPED_TAGS = new Set(['script', 'style', 'noscript', 'svg', 'template', 'head', 'title']);
+const BLOCK_TAGS = new Set([
+  'p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'section', 'article', 'header', 'footer', 'blockquote', 'pre', 'br',
+]);
+const TAG_NAME = /^<\/?\s*([a-z][a-z0-9]*)/;
+
+interface ParsedHtml { title: string; text: string }
+
+function titleWithin(html: string, lower: string, from: number, to: number): string {
+  const region = lower.slice(from, to);
+  const open = region.indexOf('<title');
+  if (open === -1) return '';
+  const openEnd = region.indexOf('>', open);
+  const close = region.indexOf('</title', open);
+  if (openEnd === -1 || close === -1 || close < openEnd) return '';
+  return html.slice(from + openEnd + 1, from + close);
+}
+
+function scanHtml(source: string): { title: string; body: string } {
+  const html = source.slice(0, MAX_HTML_CHARS);
+  const lower = html.toLowerCase();
+  const parts: string[] = [];
+  let title = '';
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) {
+      parts.push(html.slice(i));
+      break;
+    }
+    parts.push(html.slice(i, lt));
+    if (lower.startsWith('<!--', lt)) {
+      const end = lower.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      parts.push(' ');
+      i = end + 3;
+      continue;
+    }
+    const gt = html.indexOf('>', lt + 1);
+    if (gt === -1) break;
+    const tag = TAG_NAME.exec(lower.slice(lt, Math.min(gt + 1, lt + 40)))?.[1] ?? '';
+    const closing = lower[lt + 1] === '/';
+    i = gt + 1;
+    if (!closing && SKIPPED_TAGS.has(tag)) {
+      const end = lower.indexOf(`</${tag}`, i);
+      if (end === -1) break;
+      if (!title) title = tag === 'title' ? html.slice(i, end) : tag === 'head' ? titleWithin(html, lower, i, end) : '';
+      const closeEnd = lower.indexOf('>', end);
+      i = closeEnd === -1 ? html.length : closeEnd + 1;
+      parts.push(' ');
+      continue;
+    }
+    parts.push(BLOCK_TAGS.has(tag) && (closing || tag === 'br') ? '\n' : ' ');
+  }
+  return { title, body: parts.join('') };
+}
+
+function parseHtml(html: string): ParsedHtml {
+  const { title, body } = scanHtml(html);
   const text = decodeEntities(body)
     .split('\n')
     .map(line => line.replace(/[ \t\f\v\u00a0]+/g, ' ').trim())
     .filter(Boolean)
     .join('\n');
-  const cleanTitle = decodeEntities(title).replace(/\s+/g, ' ').trim();
-  return cleanTitle && !text.startsWith(cleanTitle) ? `${cleanTitle}\n${text}` : text;
+  return { title: decodeEntities(title).replace(/\s+/g, ' ').trim(), text };
 }
 
-function decode(raw: RawResponse): { title: string; text: string } {
+const withTitle = ({ title, text }: ParsedHtml): string =>
+  (title && !text.startsWith(title) ? `${title}\n${text}` : text);
+
+/** Readable text of an HTML document: title first, then the body text. */
+export function htmlToText(html: string): string {
+  return withTitle(parseHtml(html));
+}
+
+function decode(raw: RawResponse): ParsedHtml {
   const body = raw.body.toString('utf8');
   if (raw.contentType.includes('html') || raw.contentType === '') {
-    const title = decodeEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1] ?? '').replace(/\s+/g, ' ').trim();
-    return { title, text: htmlToText(body) };
+    const parsed = parseHtml(body);
+    return { title: parsed.title, text: withTitle(parsed) };
   }
   if (raw.contentType.startsWith('text/') || raw.contentType.includes('json')) return { title: '', text: body };
   throw new UrlReadError(`No puedo leer este tipo de contenido (${raw.contentType.split(';')[0]}).`);

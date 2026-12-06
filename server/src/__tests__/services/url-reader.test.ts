@@ -55,6 +55,21 @@ describe('htmlToText', () => {
   });
 });
 
+describe('htmlToText on hostile markup', () => {
+  it('stays fast on thousands of unclosed openers', () => {
+    const started = performance.now();
+    htmlToText('<script'.repeat(100_000));
+    htmlToText('<a'.repeat(200_000));
+    htmlToText('<!--'.repeat(200_000));
+    htmlToText('<head><title>x'.repeat(50_000));
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('keeps text before an unclosed tag and finds a title inside head', () => {
+    expect(htmlToText('<head><meta x><title>Hola &amp; adiós</title></head><p>Antes</p><script>nunca')).toBe('Hola & adiós\nAntes');
+  });
+});
+
 describe('readUrl', () => {
   it('reads a public page as text', async () => {
     const page = await readUrl(`http://site.test:${port}/page`, asPublicSite);

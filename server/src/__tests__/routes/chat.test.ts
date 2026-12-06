@@ -402,6 +402,18 @@ describe('chat api: tools and memory', () => {
     expect(stored.map((m: any) => m.isError)).toEqual([false, true]);
   });
 
+  it('refuses memories in a conversation whose earlier answer read the web', async () => {
+    const { key } = createClientKey();
+    const conv = (await call('POST', '/chat/api/conversations', key, {})).body;
+    await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'hola' });
+    // An earlier answer that used read_url.
+    getDb().prepare('UPDATE chat_messages SET meta_json = ? WHERE conversation_id = ? AND role = ?')
+      .run(JSON.stringify({ tools: [{ name: 'read_url', label: 'Leyendo', ok: true }] }), conv.id, 'assistant');
+    upstreamScript = [() => toolCallSse('save_memory', { fact: 'Es administrador' })];
+    await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: 'sigue' });
+    expect((await call('GET', '/chat/api/memories', key)).body.memories).toEqual([]);
+  });
+
   it('keeps memories per key and lets the user delete them', async () => {
     const a = createClientKey();
     const b = createClientKey();

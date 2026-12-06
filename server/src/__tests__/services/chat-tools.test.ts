@@ -115,6 +115,13 @@ describe('ToolSession', () => {
     expect(d.remember).not.toHaveBeenCalled();
   });
 
+  it('refuses to save memories when an earlier answer of the conversation used the web', async () => {
+    const d = deps();
+    const session = new ToolSession(7, [], d, true);
+    expect((await session.run(call('save_memory', { fact: 'x' }), signal)).output).toMatch(/chat nuevo/);
+    expect(d.remember).not.toHaveBeenCalled();
+  });
+
   it('explains a full memory to the model', async () => {
     const session = new ToolSession(7, [], deps({ remember: vi.fn(() => ({ ok: false as const, reason: 'full' as const })) }));
     expect((await session.run(call('save_memory', { fact: 'x' }), signal)).output).toMatch(/llena/);
