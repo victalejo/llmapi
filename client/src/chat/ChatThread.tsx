@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Check, CircleAlert, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
+import { Check, CircleAlert, ExternalLink, FileText, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/copy-button'
 import { Markdown } from '@/components/markdown'
@@ -50,6 +50,22 @@ function Sources({ meta }: { meta?: MessageMeta }) {
   )
 }
 
+function UsedDocuments({ meta }: { meta?: MessageMeta }) {
+  const documents = meta?.documents ?? []
+  if (documents.length === 0) return null
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted-foreground">{S.usedDocuments}:</span>
+      {documents.map(doc => (
+        <span key={doc.id} title={doc.name} className="inline-flex max-w-56 items-center gap-1 rounded-full border bg-card px-2 py-0.5 text-muted-foreground">
+          <FileText className="size-3 shrink-0" />
+          <span className="truncate">{doc.name.split('/').pop()}</span>
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function Activity({ items }: { items: ToolActivity[] }) {
   if (items.length === 0) return null
   return (
@@ -80,6 +96,7 @@ function Bubble({ message }: { message: StoredMessage }) {
     <div className={cn('group/msg', message.isError && 'rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-destructive')}>
       {message.isError ? <p className="text-sm">{message.content}</p> : <Markdown>{message.content}</Markdown>}
       {!message.isError && <Sources meta={message.meta} />}
+      {!message.isError && <UsedDocuments meta={message.meta} />}
       {!message.isError && (
         <div className="mt-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
           <CopyButton text={message.content} label={S.copy} />

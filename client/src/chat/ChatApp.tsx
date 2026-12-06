@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Menu, X } from 'lucide-react'
+import { ChevronLeft, Menu, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { I18nProvider } from '@/i18n'
 import { ThemeProvider } from '@/theme'
@@ -11,6 +11,8 @@ import { ChatLogin } from './ChatLogin'
 import { ChatMemory } from './ChatMemory'
 import { ChatSidebar } from './ChatSidebar'
 import { ChatThread } from './ChatThread'
+import { ProjectHome } from './ProjectHome'
+import { useProjects } from './use-projects'
 import { S } from './chat-strings'
 import { useChat } from './use-chat'
 
@@ -25,14 +27,33 @@ interface Session {
 
 function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => void }) {
   const [state, actions] = useChat(session.key, session.me, onLogout)
+  const [projects, projectActions] = useProjects(session.key, onLogout)
   const [menuOpen, setMenuOpen] = useState(false)
   const [memoryOpen, setMemoryOpen] = useState(false)
   const busy = state.streaming !== null
-  const title = state.active?.title || session.me.brand
+  const activeProjectId = state.active ? state.active.projectId : state.projectId
+  const activeProject = projects.projects.find(p => p.id === activeProjectId) ?? null
+  const showProjectHome = !state.active && projects.open !== null && projects.open.id === state.projectId
+  const title = state.active?.title || activeProject?.name || session.me.brand
 
   useEffect(() => { document.title = title }, [title])
 
-  const closeMenu = (fn: () => void) => () => { fn(); setMenuOpen(false) }
+  const openProject = (id: number) => {
+    actions.newChat(id)
+    void projectActions.openProject(id)
+    setMenuOpen(false)
+  }
+
+  const createProject = async (name: string) => {
+    const project = await projectActions.create(name)
+    if (project) openProject(project.id)
+  }
+
+  const deleteProject = async (id: number) => {
+    if (!(await projectActions.remove(id))) return
+    actions.newChat(null)
+    await actions.reload()
+  }
 
   return (
     <div className="flex h-dvh overflow-hidden bg-background text-foreground">
@@ -49,11 +70,15 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
           activeId={state.active?.id ?? null}
           busy={busy}
           onSelect={id => { void actions.select(id); setMenuOpen(false) }}
-          onNew={closeMenu(actions.newChat)}
+          onNew={() => { actions.newChat(null); void projectActions.openProject(null); setMenuOpen(false) }}
           onRename={(id, t) => void actions.rename(id, t)}
           onDelete={id => void actions.remove(id)}
           onLogout={onLogout}
           onMemory={() => { setMemoryOpen(true); setMenuOpen(false) }}
+          projects={projects.projects}
+          activeProjectId={activeProjectId}
+          onOpenProject={openProject}
+          onCreateProject={name => void createProject(name)}
         />
       </div>
       {menuOpen && (
@@ -66,18 +91,42 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
           </Button>
           <span className="truncate text-sm font-medium">{title}</span>
         </header>
+        {state.active && activeProject && (
+          <div className="mx-auto w-full max-w-3xl px-4 pt-3">
+            <Button size="xs" variant="ghost" disabled={busy} onClick={() => openProject(activeProject.id)}>
+              <ChevronLeft /> {activeProject.name}
+            </Button>
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <ChatThread
-            userName={session.me.name}
-            models={session.me.models}
-            messages={state.active?.messages ?? []}
-            streaming={state.streaming}
-            activity={state.activity}
-            onRegenerate={() => void actions.regenerate()}
-            onPickModel={actions.setModel}
-          />
+          {showProjectHome && projects.open ? (
+            <ProjectHome
+              project={projects.open}
+              conversations={state.conversations}
+              upload={projects.upload}
+              notice={projects.notice}
+              onSaveInstructions={instructions => void projectActions.update({ instructions })}
+              onUpload={files => void projectActions.upload(files)}
+              onRemoveDocument={id => void projectActions.removeDocument(id)}
+              onOpenConversation={id => void actions.select(id)}
+              onDeleteProject={() => void deleteProject(projects.open!.id)}
+              onDismissNotice={projectActions.dismissNotice}
+            />
+          ) : (
+            <ChatThread
+              userName={session.me.name}
+              models={session.me.models}
+              messages={state.active?.messages ?? []}
+              streaming={state.streaming}
+              activity={state.activity}
+              onRegenerate={() => void actions.regenerate()}
+              onPickModel={actions.setModel}
+            />
+          )}
         </div>
-        {state.error && <p role="alert" className="mx-auto w-full max-w-3xl px-4 pb-2 text-sm text-destructive">{state.error}</p>}
+        {(state.error || projects.error) && (
+          <p role="alert" className="mx-auto w-full max-w-3xl px-4 pb-2 text-sm text-destructive">{state.error ?? projects.error}</p>
+        )}
         <ChatComposer
           models={session.me.models}
           model={state.model}

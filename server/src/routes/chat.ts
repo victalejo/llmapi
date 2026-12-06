@@ -22,6 +22,9 @@ import {
   type Conversation,
 } from '../services/chat-store.js';
 import { claimTurn, releaseTurn, runTurn } from './chat-turn.js';
+import { badRequest, callerOf, conflict, idParam, notFound, type ChatCaller } from './chat-http.js';
+import { chatProjectsRouter } from './chat-projects.js';
+import { getProject } from '../services/chat-projects.js';
 import { clearMemories, deleteMemory, listMemories } from '../services/chat-memory.js';
 import { searchAvailable } from '../services/search.js';
 
@@ -29,13 +32,15 @@ import { searchAvailable } from '../services/search.js';
 //   GET    /brand                           — product name (no auth, for the sign-in screen)
 //   GET    /me                              — who is calling and the models it may use
 //   GET    /conversations                   — the caller's conversations, newest first
-//   POST   /conversations                   — new conversation { title?, model? }
+//   POST   /conversations                   — new conversation { title?, model?, projectId? }
 //   GET    /conversations/:id               — one conversation with its messages
 //   PATCH  /conversations/:id               — rename / change model
 //   DELETE /conversations/:id
 //   POST   /conversations/:id/messages      — { content, model? }: stores the
 //                                              message and streams the answer (SSE)
 //   POST   /conversations/:id/regenerate    — drops the last answer and streams a new one
+//   /projects/…                              — projects and their documents (routes/chat-projects.ts)
+//   GET/DELETE /memories[/:id]               — what the assistant remembers about the caller
 //
 // Authenticates with the gateway API key itself, like /portal/api. Answers go
 // through this server's own /v1 surface (services/chat-relay.ts), so the
@@ -51,18 +56,14 @@ export const chatRouter = Router();
 export const MAX_MESSAGE_LENGTH = 100_000;
 const FALLBACK_TITLE_LENGTH = 60;
 
-interface ChatCaller {
-  owner: number;
-  token: string;
-  caller: PortalCaller;
-}
-
-const createSchema = z.object({
+const updateSchema = z.object({
   title: z.string().max(MAX_TITLE_LENGTH).optional(),
   model: z.string().max(MAX_MODEL_LENGTH).nullable().optional(),
 }).strict();
 
-const updateSchema = createSchema;
+const createSchema = updateSchema.extend({
+  projectId: z.number().int().positive().nullable().optional(),
+}).strict();
 
 const regenerateSchema = z.object({
   model: z.string().max(MAX_MODEL_LENGTH).nullable().optional(),
@@ -74,22 +75,6 @@ const messageSchema = z.object({
   content: z.string().max(MAX_MESSAGE_LENGTH).refine(s => s.trim().length > 0, 'content is empty'),
   model: z.string().max(MAX_MODEL_LENGTH).nullable().optional(),
 }).strict();
-
-function badRequest(res: Response, message: string): void {
-  res.status(400).json({ error: { message, type: 'invalid_request_error' } });
-}
-
-function conflict(res: Response, message: string): void {
-  res.status(409).json({ error: { message, type: 'conflict_error' } });
-}
-
-function notFound(res: Response, what = 'Conversation'): void {
-  res.status(404).json({ error: { message: `${what} not found`, type: 'not_found_error' } });
-}
-
-function callerOf(res: Response): ChatCaller {
-  return res.locals.chatCaller as ChatCaller;
-}
 
 // Public: the product name, so the sign-in screen can show it before a key.
 chatRouter.get('/brand', (_req: Request, res: Response) => {
@@ -112,11 +97,6 @@ chatRouter.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
-
-function idParam(req: Request): number | null {
-  const id = Number(req.params.id);
-  return Number.isSafeInteger(id) && id > 0 ? id : null;
-}
 
 function loadOwned(req: Request, res: Response): Conversation | null {
   const id = idParam(req);
@@ -155,6 +135,8 @@ chatRouter.get('/me', (_req: Request, res: Response) => {
   });
 });
 
+chatRouter.use('/projects', chatProjectsRouter);
+
 // What the assistant remembers about this key: listed and deletable by the user.
 chatRouter.get('/memories', (_req: Request, res: Response) => {
   res.json({ memories: listMemories(callerOf(res).owner) });
@@ -180,6 +162,7 @@ chatRouter.post('/conversations', (req: Request, res: Response) => {
   if (!parsed.success) return badRequest(res, parsed.error.issues.map(i => i.message).join(', '));
   const { owner, caller } = callerOf(res);
   if (!modelAllowed(caller, parsed.data.model)) return badRequest(res, `Model '${parsed.data.model}' is not available to this key.`);
+  if (parsed.data.projectId && !getProject(owner, parsed.data.projectId)) return notFound(res, 'Project');
   if (countConversations(owner) >= MAX_CONVERSATIONS_PER_KEY) {
     return conflict(res, `Límite de ${MAX_CONVERSATIONS_PER_KEY} conversaciones alcanzado: borra alguna para crear otra.`);
   }

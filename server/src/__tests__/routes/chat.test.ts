@@ -95,6 +95,9 @@ beforeEach(() => {
   loopbackHeaders = [];
   upstreamScript = [];
   getDb().prepare('DELETE FROM chat_memories').run();
+  getDb().prepare('DELETE FROM chat_chunks').run();
+  getDb().prepare('DELETE FROM chat_documents').run();
+  getDb().prepare('DELETE FROM chat_projects').run();
   getDb().prepare('DELETE FROM client_profiles').run();
   getDb().prepare('DELETE FROM chat_conversations').run();
   getDb().prepare('DELETE FROM requests').run();
@@ -425,5 +428,65 @@ describe('chat api: tools and memory', () => {
     expect((await call('DELETE', `/chat/api/memories/${mine[0].id}`, a.key)).status).toBe(204);
     expect((await call('DELETE', '/chat/api/memories', b.key)).status).toBe(204);
     expect((await call('GET', '/chat/api/memories', b.key)).body.memories).toEqual([]);
+  });
+});
+
+describe('chat api: projects', () => {
+  async function waitIndexed(key: string, projectId: number) {
+    for (let i = 0; i < 50; i++) {
+      const project = (await call('GET', `/chat/api/projects/${projectId}`, key)).body;
+      if (project.documents.every((d: any) => d.status !== 'indexing')) return project;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    throw new Error('still indexing');
+  }
+
+  it('creates projects per key, with documents, and refuses other keys', async () => {
+    const a = createClientKey();
+    const b = createClientKey();
+    expect((await call('POST', '/chat/api/projects', a.key, { name: '  ' })).status).toBe(400);
+    const project = (await call('POST', '/chat/api/projects', a.key, { name: 'Tesis', instructions: 'Formal.' })).body;
+    expect((await call('GET', '/chat/api/projects', a.key)).body.projects.map((p: any) => p.name)).toEqual(['Tesis']);
+    expect((await call('GET', '/chat/api/projects', b.key)).body.projects).toEqual([]);
+    expect((await call('GET', `/chat/api/projects/${project.id}`, b.key)).status).toBe(404);
+    expect((await call('POST', `/chat/api/projects/${project.id}/documents`, b.key, { name: 'x', content: 'y' })).status).toBe(404);
+    expect((await call('POST', '/chat/api/conversations', b.key, { projectId: project.id })).status).toBe(404);
+
+    const doc = await call('POST', `/chat/api/projects/${project.id}/documents`, a.key, { name: 'cap1.md', content: 'El capítulo uno trata del agua.' });
+    expect(doc.status).toBe(201);
+    expect((await call('POST', `/chat/api/projects/${project.id}/documents`, a.key, { name: 'vacío', content: '  ' })).status).toBe(400);
+    const indexed = await waitIndexed(a.key, project.id);
+    expect(indexed.documents).toHaveLength(1);
+    expect((await call('PATCH', `/chat/api/projects/${project.id}`, a.key, { name: 'Tesis 2' })).body.name).toBe('Tesis 2');
+    expect((await call('DELETE', `/chat/api/projects/${project.id}/documents/${doc.body.id}`, b.key)).status).toBe(404);
+    expect((await call('DELETE', `/chat/api/projects/${project.id}/documents/${doc.body.id}`, a.key)).status).toBe(204);
+    expect((await call('DELETE', `/chat/api/projects/${project.id}`, a.key)).status).toBe(204);
+  });
+
+  it('answers inside a project with its instructions and the relevant document pieces', async () => {
+    const { key } = createClientKey();
+    const project = (await call('POST', '/chat/api/projects', key, { name: 'Recetas', instructions: 'Responde como chef.' })).body;
+    await call('POST', `/chat/api/projects/${project.id}/documents`, key, { name: 'arepas.md', content: 'Las arepas llevan harina de maíz precocida y sal.' });
+    await call('POST', `/chat/api/projects/${project.id}/documents`, key, { name: 'clima.md', content: 'En Bogotá llueve en abril.' });
+    await waitIndexed(key, project.id);
+
+    const conv = (await call('POST', '/chat/api/conversations', key, { projectId: project.id })).body;
+    expect(conv.projectId).toBe(project.id);
+    const turn = await call('POST', `/chat/api/conversations/${conv.id}/messages`, key, { content: '¿Qué harina llevan las arepas?' });
+    const done = parseSse(turn.text).find(e => e.event === 'done')!.data.message;
+    expect(done.meta.documents).toEqual([{ id: expect.any(Number), name: 'arepas.md' }]);
+
+    const prompt = JSON.stringify((upstreamBodies.find(b => b.stream) as { messages: unknown[] }).messages);
+    expect(prompt).toContain('Responde como chef.');
+    expect(prompt).toContain('harina de maíz precocida');
+    expect(prompt).not.toContain('llueve en abril');
+  });
+
+  it('keeps a project chat after the project is deleted, detached', async () => {
+    const { key } = createClientKey();
+    const project = (await call('POST', '/chat/api/projects', key, { name: 'P' })).body;
+    const conv = (await call('POST', '/chat/api/conversations', key, { projectId: project.id })).body;
+    await call('DELETE', `/chat/api/projects/${project.id}`, key);
+    expect((await call('GET', `/chat/api/conversations/${conv.id}`, key)).body.projectId).toBeNull();
   });
 });

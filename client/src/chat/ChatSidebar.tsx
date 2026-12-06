@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { Brain, LogOut, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react'
+import { Brain, FolderOpen, FolderPlus, LogOut, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type { ConversationSummary } from './chat-api'
+import type { ConversationSummary, ProjectSummary } from './chat-api'
 import { S } from './chat-strings'
 
 interface ChatSidebarProps {
@@ -17,6 +17,67 @@ interface ChatSidebarProps {
   onDelete: (id: number) => void
   onLogout: () => void
   onMemory: () => void
+  projects: ProjectSummary[]
+  activeProjectId: number | null
+  onOpenProject: (id: number) => void
+  onCreateProject: (name: string) => void
+}
+
+function NewProjectForm({ onCreate, onClose }: { onCreate: (name: string) => void; onClose: () => void }) {
+  const [name, setName] = useState('')
+  return (
+    <form
+      className="flex gap-1 px-2 py-1"
+      onSubmit={e => {
+        e.preventDefault()
+        if (name.trim()) onCreate(name.trim())
+        onClose()
+      }}
+    >
+      <input
+        autoFocus
+        value={name}
+        maxLength={200}
+        placeholder={S.projectNamePlaceholder}
+        onChange={e => setName(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Escape') onClose() }}
+        className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-ring/50"
+        aria-label={S.projectNamePlaceholder}
+      />
+      <Button size="sm" type="submit" disabled={!name.trim()}>{S.create}</Button>
+    </form>
+  )
+}
+
+function ProjectList(props: Pick<ChatSidebarProps, 'projects' | 'activeProjectId' | 'busy' | 'onOpenProject' | 'onCreateProject'>) {
+  const [creating, setCreating] = useState(false)
+  return (
+    <div className="pb-2">
+      <div className="flex items-center justify-between px-3 py-1">
+        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{S.projects}</span>
+        <Button size="icon-xs" variant="ghost" aria-label={S.newProject} onClick={() => setCreating(true)}>
+          <FolderPlus />
+        </Button>
+      </div>
+      {creating && <NewProjectForm onCreate={props.onCreateProject} onClose={() => setCreating(false)} />}
+      {props.projects.map(p => (
+        <button
+          key={p.id}
+          type="button"
+          disabled={props.busy}
+          onClick={() => props.onOpenProject(p.id)}
+          className={cn(
+            'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm',
+            p.id === props.activeProjectId ? 'bg-accent' : 'hover:bg-muted/70',
+          )}
+          title={p.name}
+        >
+          <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">{p.name}</span>
+        </button>
+      ))}
+    </div>
+  )
 }
 
 interface RowProps {
@@ -99,7 +160,9 @@ export function ChatSidebar(props: ChatSidebarProps) {
         </Button>
       </div>
       <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
-        {props.conversations.map(c => (
+        <ProjectList {...props} />
+        <div className="px-3 py-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{S.chats}</div>
+        {props.conversations.filter(c => c.projectId === null).map(c => (
           <ConversationRow
             key={c.id}
             conversation={c}

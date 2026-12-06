@@ -20,6 +20,8 @@ export type ChatRole = 'user' | 'assistant';
 export interface MessageMeta {
   tools?: Array<{ name: string; label: string; ok: boolean }>;
   sources?: Array<{ title: string; url: string }>;
+  /** Project documents the answer was given excerpts of. */
+  documents?: Array<{ id: number; name: string }>;
 }
 
 export interface StoredMessage {
@@ -36,6 +38,8 @@ export interface ConversationSummary {
   id: number;
   title: string;
   model: string | null;
+  /** The project the conversation belongs to, or null. */
+  projectId: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -56,6 +60,7 @@ interface ConversationRow {
   id: number;
   title: string;
   model: string | null;
+  project_id: number | null;
   created_at_ms: number;
   updated_at_ms: number;
 }
@@ -80,7 +85,14 @@ function cleanModel(model: string | null | undefined): string | null {
 }
 
 function toSummary(row: ConversationRow): ConversationSummary {
-  return { id: row.id, title: row.title, model: row.model, createdAt: row.created_at_ms, updatedAt: row.updated_at_ms };
+  return {
+    id: row.id,
+    title: row.title,
+    model: row.model,
+    projectId: row.project_id ?? null,
+    createdAt: row.created_at_ms,
+    updatedAt: row.updated_at_ms,
+  };
 }
 
 function parseMeta(raw: string | null): MessageMeta | undefined {
@@ -97,7 +109,8 @@ function serializeMeta(meta: MessageMeta | null | undefined): string | null {
   if (!meta) return null;
   const hasTools = (meta.tools?.length ?? 0) > 0;
   const hasSources = (meta.sources?.length ?? 0) > 0;
-  return hasTools || hasSources ? JSON.stringify(meta) : null;
+  const hasDocuments = (meta.documents?.length ?? 0) > 0;
+  return hasTools || hasSources || hasDocuments ? JSON.stringify(meta) : null;
 }
 
 function toMessage(row: MessageRow): StoredMessage {
@@ -115,7 +128,7 @@ function toMessage(row: MessageRow): StoredMessage {
 
 function ownedRow(owner: number, id: number): ConversationRow | undefined {
   return getDb().prepare(
-    'SELECT id, title, model, created_at_ms, updated_at_ms FROM chat_conversations WHERE id = ? AND owner_key_id = ?',
+    'SELECT id, title, model, project_id, created_at_ms, updated_at_ms FROM chat_conversations WHERE id = ? AND owner_key_id = ?',
   ).get(id, owner) as ConversationRow | undefined;
 }
 
@@ -128,7 +141,7 @@ function messagesOf(conversationId: number): StoredMessage[] {
 
 export function listConversations(owner: number): ConversationSummary[] {
   const rows = getDb().prepare(
-    'SELECT id, title, model, created_at_ms, updated_at_ms FROM chat_conversations WHERE owner_key_id = ? ORDER BY updated_at_ms DESC, id DESC',
+    'SELECT id, title, model, project_id, created_at_ms, updated_at_ms FROM chat_conversations WHERE owner_key_id = ? ORDER BY updated_at_ms DESC, id DESC',
   ).all(owner) as ConversationRow[];
   return rows.map(toSummary);
 }
@@ -140,12 +153,12 @@ export function getConversation(owner: number, id: number): Conversation | null 
 
 export function createConversation(
   owner: number,
-  input: { title?: string; model?: string | null },
+  input: { title?: string; model?: string | null; projectId?: number | null } = {},
   now = Date.now(),
 ): Conversation {
   const result = getDb().prepare(
-    'INSERT INTO chat_conversations (owner_key_id, title, model, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?)',
-  ).run(owner, cleanTitle(input.title), cleanModel(input.model), now, now);
+    'INSERT INTO chat_conversations (owner_key_id, title, model, project_id, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(owner, cleanTitle(input.title), cleanModel(input.model), input.projectId ?? null, now, now);
   return getConversation(owner, Number(result.lastInsertRowid))!;
 }
 
@@ -245,5 +258,9 @@ export function usedWebContent(conversationId: number, uptoId: number | null = n
     SELECT meta_json FROM chat_messages
     WHERE conversation_id = ? AND meta_json IS NOT NULL AND id <= ?
   `).all(conversationId, uptoId ?? Number.MAX_SAFE_INTEGER) as Array<{ meta_json: string }>;
-  return rows.some(row => parseMeta(row.meta_json)?.tools?.some(t => WEB_TOOLS.includes(t.name)) ?? false);
+  return rows.some(row => {
+    const meta = parseMeta(row.meta_json);
+    // Project documents are third-party text too (a downloaded PDF, a repo).
+    return (meta?.tools?.some(t => WEB_TOOLS.includes(t.name)) ?? false) || (meta?.documents?.length ?? 0) > 0;
+  });
 }

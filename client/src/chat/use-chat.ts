@@ -23,18 +23,23 @@ export interface ChatState {
   streaming: string | null
   /** Tool calls of the answer being streamed. */
   activity: ToolActivity[]
+  /** Project a new chat starts in (the open project), or null. */
+  projectId: number | null
   error: string | null
 }
 
 export interface ChatActions {
   select: (id: number) => Promise<void>
-  newChat: () => void
+  /** Leaves the open conversation; a new chat then starts in `projectId`. */
+  newChat: (projectId?: number | null) => void
   send: (content: string) => Promise<void>
   regenerate: () => Promise<void>
   stop: () => void
   rename: (id: number, title: string) => Promise<void>
   remove: (id: number) => Promise<void>
   setModel: (model: string) => void
+  /** Reloads the conversation list (e.g. after a project was deleted). */
+  reload: () => Promise<void>
 }
 
 let localId = -1
@@ -68,6 +73,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
   const [model, setModelState] = useState<string | null>(defaultModel)
   const [streaming, setStreaming] = useState<string | null>(null)
   const [activity, setActivity] = useState<ToolActivity[]>([])
+  const [projectId, setProjectId] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   // Set synchronously so a double Enter cannot start two turns before
@@ -103,6 +109,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     try {
       const conv = await chatApi.get(apiKey, id)
       setActive(conv)
+      setProjectId(conv.projectId)
       setModelState(conv.model ?? defaultModel)
       setError(null)
     } catch (err) {
@@ -110,9 +117,10 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     }
   }, [apiKey, defaultModel, fail, streaming])
 
-  const newChat = useCallback(() => {
+  const newChat = useCallback((project: number | null = null) => {
     if (streaming !== null) return
     setActive(null)
+    setProjectId(project)
     setError(null)
   }, [streaming])
 
@@ -178,7 +186,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     let conv = active
     try {
       if (!conv) {
-        const created = await chatApi.create(apiKey, model)
+        const created = await chatApi.create(apiKey, model, projectId)
         conv = created.title ? created : { ...created, title: fallbackTitle(text) }
         const summary = conv
         setConversations(list => [summary, ...list])
@@ -191,7 +199,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     const current: Conversation = withMessage({ ...conv, model }, localMessage('user', text, null))
     setActive(current)
     await runStream(current, text)
-  }, [active, apiKey, fail, model, runStream])
+  }, [active, apiKey, fail, model, projectId, runStream])
 
   const regenerate = useCallback(async () => {
     if (!active || busyRef.current) return
@@ -225,7 +233,7 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
   const setModel = useCallback((next: string) => setModelState(next), [])
 
   return [
-    { conversations, active, model, streaming, activity, error },
-    { select, newChat, send, regenerate, stop, rename, remove, setModel },
+    { conversations, active, model, streaming, activity, projectId, error },
+    { select, newChat, send, regenerate, stop, rename, remove, setModel, reload: refreshList },
   ]
 }

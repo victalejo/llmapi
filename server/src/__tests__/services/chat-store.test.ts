@@ -11,6 +11,7 @@ import {
   listConversations,
   MAX_TITLE_LENGTH,
   updateConversation,
+  usedWebContent,
 } from '../../services/chat-store.js';
 
 const ALICE = 1;
@@ -101,5 +102,13 @@ describe('chat store', () => {
     createConversation(BOB, {});
     expect(deleteConversationsOf(ALICE)).toBe(1);
     expect(listConversations(BOB)).toHaveLength(1);
+  });
+
+  it('counts project documents like web content for the save_memory taint', () => {
+    const conv = createConversation(ALICE);
+    appendMessage(conv.id, { role: 'user', content: 'hola' });
+    expect(usedWebContent(conv.id)).toBe(false);
+    appendMessage(conv.id, { role: 'assistant', content: 'según el doc…', meta: { documents: [{ id: 1, name: 'a.md' }] } });
+    expect(usedWebContent(conv.id)).toBe(true);
   });
 });

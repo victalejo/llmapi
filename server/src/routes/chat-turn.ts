@@ -12,6 +12,7 @@ import {
 } from '../services/chat-store.js';
 import { relayChat, type RelayOptions, type RelayResult } from '../services/chat-relay.js';
 import { memoryPrompt } from '../services/chat-memory.js';
+import { projectContext } from '../services/chat-project-context.js';
 import {
   chatTools,
   describeCall,
@@ -137,12 +138,22 @@ async function answerWithTools(
 ): Promise<{ result: RelayResult; meta: MessageMeta | null }> {
   const history = historyForModel(opts.conv.id, undefined, opts.uptoId);
   const memory = memoryPrompt(opts.owner);
+  const project = await projectContext(opts.owner, opts.conv.projectId, history);
   const system = (withTools: boolean): ChatMessage => ({
     role: 'system',
-    content: [withTools ? TOOLS_PROMPT : '', memory].filter(Boolean).join('\n\n'),
+    content: [withTools ? TOOLS_PROMPT : '', project?.prompt ?? '', memory].filter(Boolean).join('\n\n'),
   });
+  const documents = project?.documents ?? [];
+  // What the answer used: the tools of the session and the project documents.
+  const metaOf = (): MessageMeta | null => {
+    const tools = session.meta();
+    if (documents.length === 0) return tools;
+    return { ...(tools ?? {}), documents };
+  };
   const userTexts = history.filter(m => m.role === 'user').map(m => String(m.content));
-  const session = new ToolSession(opts.owner, userTexts, undefined, usedWebContent(opts.conv.id, opts.uptoId));
+  // Document excerpts are untrusted like web pages: they block save_memory too.
+  const untrusted = usedWebContent(opts.conv.id, opts.uptoId) || (project?.documents.length ?? 0) > 0;
+  const session = new ToolSession(opts.owner, userTexts, undefined, untrusted);
   const messages: ChatMessage[] = [system(true), ...history];
   const tools = chatTools();
   let shown = '';
@@ -155,7 +166,7 @@ async function answerWithTools(
     writeEvent(res, 'delta', { text: piece });
   };
   const failure = (message: string, aborted = false): { result: RelayResult; meta: MessageMeta | null } =>
-    ({ result: { ok: false, message, partial: shown, aborted }, meta: session.meta() });
+    ({ result: { ok: false, message, partial: shown, aborted }, meta: metaOf() });
 
   for (let round = 0; ; round++) {
     const offerTools = round < MAX_TOOL_ROUNDS;
@@ -164,7 +175,7 @@ async function answerWithTools(
     // No enabled model can call tools: answer without them (and without
     // telling the model it has them).
     if (!result.ok && round === 0 && !result.aborted && !result.partial && isNoToolModelError(result.message)) {
-      const plain = memory ? [system(false), ...history] : history;
+      const plain = memory || project ? [system(false), ...history] : history;
       result = await relayChat({ ...base, messages: plain, onDelta });
     }
     if (!result.ok) return failure(result.message, result.aborted);
@@ -172,7 +183,7 @@ async function answerWithTools(
     const calls = offerTools ? result.toolCalls.slice(0, MAX_CALLS_PER_ROUND) : [];
     if (calls.length === 0) {
       if (!shown.trim()) return failure(EMPTY_ANSWER);
-      return { result: { ok: true, content: shown, toolCalls: [] }, meta: session.meta() };
+      return { result: { ok: true, content: shown, toolCalls: [] }, meta: metaOf() };
     }
 
     messages.push({ role: 'assistant', content: result.content, tool_calls: calls });
