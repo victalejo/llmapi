@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Brain, FolderOpen, FolderPlus, LogOut, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react'
+import { Brain, CalendarClock, FolderOpen, FolderPlus, LogOut, MessageSquarePlus, Pencil, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import type { ConversationSummary, ProjectSummary } from './chat-api'
@@ -17,6 +17,7 @@ interface ChatSidebarProps {
   onDelete: (id: number) => void
   onLogout: () => void
   onMemory: () => void
+  onTasks: () => void
   projects: ProjectSummary[]
   activeProjectId: number | null
   onOpenProject: (id: number) => void
@@ -174,16 +175,21 @@ export function ChatSidebar(props: ChatSidebarProps) {
           />
         ))}
       </nav>
-      <div className="flex items-center justify-between gap-2 border-t p-3 text-sm">
-        <span className="min-w-0 truncate text-muted-foreground">{props.userName}</span>
-        <span className="flex shrink-0 gap-1">
+      <div className="space-y-1 border-t p-3 text-sm">
+        <div className="flex gap-1">
           <Button size="sm" variant="ghost" onClick={props.onMemory}>
             <Brain /> {S.memory}
           </Button>
+          <Button size="sm" variant="ghost" onClick={props.onTasks}>
+            <CalendarClock /> {S.tasks}
+          </Button>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate ps-2.5 text-muted-foreground">{props.userName}</span>
           <Button size="sm" variant="ghost" onClick={props.onLogout}>
             <LogOut /> {S.logout}
           </Button>
-        </span>
+        </div>
       </div>
     </aside>
   )

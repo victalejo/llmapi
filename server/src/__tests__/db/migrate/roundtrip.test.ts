@@ -68,6 +68,7 @@ const REQUESTS_CLIENT_MODEL_FILENAME = '20261205_000001_requests_client_model.ts
 const CHAT_CONVERSATIONS_FILENAME = '20261206_000001_chat_conversations.ts';
 const CHAT_MEMORIES_FILENAME = '20261207_000001_chat_memories.ts';
 const CHAT_PROJECTS_FILENAME = '20261208_000001_chat_projects.ts';
+const CHAT_TASKS_FILENAME = '20261209_000001_chat_tasks.ts';
 
 interface SchemaRow {
   type: string;
@@ -183,6 +184,7 @@ describe('migration round trip', () => {
         CHAT_CONVERSATIONS_FILENAME,
         CHAT_MEMORIES_FILENAME,
         CHAT_PROJECTS_FILENAME,
+        CHAT_TASKS_FILENAME,
       ]);
     } finally {
       db.close();

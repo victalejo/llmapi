@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { deleteConversationsOf } from '../services/chat-store.js';
 import { clearMemories } from '../services/chat-memory.js';
 import { deleteProjectsOf } from '../services/chat-projects.js';
+import { deleteTasksOf } from '../services/chat-tasks.js';
 import { getDb } from '../db/index.js';
 import { encrypt, decrypt, maskKey } from '../lib/crypto.js';
 import { mintClientProfileKey, hashClientProfileKey } from '../lib/system-prompt.js';
@@ -211,5 +212,6 @@ clientProfilesRouter.delete('/:id', (req: Request, res: Response) => {
   deleteConversationsOf(id);
   clearMemories(id);
   deleteProjectsOf(id);
+  deleteTasksOf(id);
   res.json({ success: true });
 });

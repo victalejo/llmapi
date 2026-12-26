@@ -39,8 +39,8 @@ export interface ChatActions {
   rename: (id: number, title: string) => Promise<void>
   remove: (id: number) => Promise<void>
   setModel: (model: string) => void
-  /** Reloads the conversation list (e.g. after a project was deleted). */
-  reload: () => Promise<void>
+  /** Reloads the conversation list (e.g. after a project was deleted); quiet: no error shown. */
+  reload: (quiet?: boolean) => Promise<void>
 }
 
 let localId = -1
@@ -89,11 +89,12 @@ export function useChat(apiKey: string, me: ChatMe, onUnauthorized: () => void):
     setError(err instanceof Error ? err.message : S.loadError)
   }, [onUnauthorized])
 
-  const refreshList = useCallback(async () => {
+  const refreshList = useCallback(async (quiet = false) => {
     try {
       setConversations((await chatApi.list(apiKey)).conversations)
     } catch (err) {
-      fail(err)
+      // A background refresh stays quiet about a passing network error.
+      if (!quiet || (err instanceof ChatApiError && err.status === 401)) fail(err)
     }
   }, [apiKey, fail])
 
