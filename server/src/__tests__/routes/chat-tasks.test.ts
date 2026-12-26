@@ -324,11 +324,29 @@ describe('chat api: scheduled tasks', () => {
     expect(deliveries).toHaveLength(0);
     expect(upstreamBodies).toHaveLength(0);
 
-    await call('PATCH', `/chat/api/tasks/${task.id}`, regenerated, { enabled: true });
+    // Turned on by the new key: the webhook the old key set goes away.
+    const resumed = (await call('PATCH', `/chat/api/tasks/${task.id}`, regenerated, { enabled: true })).body;
+    expect(resumed).toMatchObject({ enabled: true, webhookUrl: null, webhookSecret: null });
     await call('POST', `/chat/api/tasks/${task.id}/run`, regenerated);
     await settleRuns();
     expect((await call('GET', `/chat/api/tasks/${task.id}`, regenerated)).body.lastStatus).toBe('ok');
-    expect(deliveries).toHaveLength(1);
+    expect(deliveries).toHaveLength(0);
+  });
+
+  it('gives a webhook kept across a key change a new secret', async () => {
+    const { key, id } = createClientKey();
+    const task = (await call('POST', '/chat/api/tasks', key, newTask({ webhookUrl: 'https://hooks.example.com/in' }))).body;
+    const regenerated = mintClientProfileKey();
+    const { encrypted, iv, authTag } = encrypt(regenerated);
+    getDb().prepare('UPDATE client_profiles SET token_hash = ?, encrypted_key = ?, iv = ?, auth_tag = ? WHERE id = ?')
+      .run(hashClientProfileKey(regenerated), encrypted, iv, authTag, id);
+
+    const saved = (await call('PATCH', `/chat/api/tasks/${task.id}`, regenerated, { webhookUrl: 'https://hooks.example.com/in' })).body;
+    expect(saved.webhookUrl).toBe('https://hooks.example.com/in');
+    expect(saved.webhookSecret).toMatch(/^whsec_/);
+    expect(saved.webhookSecret).not.toBe(task.webhookSecret);
+    // Later edits by the same key keep it.
+    expect((await call('PATCH', `/chat/api/tasks/${task.id}`, regenerated, { name: 'Otra' })).body.webhookSecret).toBe(saved.webhookSecret);
   });
 
   it('runs one task of a key at a time', async () => {

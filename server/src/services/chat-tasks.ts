@@ -203,13 +203,19 @@ export function updateTask(owner: number, id: number, patch: TaskPatch, keyHash:
   const reschedule = patch.schedule !== undefined || patch.timezone !== undefined || patch.enabled !== undefined;
   const next = reschedule ? scheduleNext(schedule, timezone, enabled, now) : row.next_run_at_ms;
 
-  const webhookUrl = patch.webhookUrl === undefined ? current.webhookUrl : patch.webhookUrl?.trim() || null;
+  // Saved by another key than before (the old one was regenerated, maybe
+  // because it leaked): the webhook stays only if this save names it, and
+  // then with a new secret, since whoever held the old key saw the old one.
+  const rebound = row.key_hash !== keyHash;
+  const webhookUrl = patch.webhookUrl === undefined
+    ? (rebound ? null : current.webhookUrl)
+    : patch.webhookUrl?.trim() || null;
   const urlChanged = webhookUrl !== current.webhookUrl;
   let secret: { encrypted: string | null; iv: string | null; authTag: string | null } = {
     encrypted: row.webhook_secret_enc, iv: row.webhook_secret_iv, authTag: row.webhook_secret_tag,
   };
   if (!webhookUrl) secret = { encrypted: null, iv: null, authTag: null };
-  else if (patch.rotateSecret || current.webhookSecret === null) secret = newSecret();
+  else if (patch.rotateSecret || current.webhookSecret === null || rebound) secret = newSecret();
 
   getDb().prepare(`
     UPDATE chat_tasks SET
