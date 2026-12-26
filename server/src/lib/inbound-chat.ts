@@ -22,6 +22,7 @@ import {
 import {
   fallbackRoutingTokens,
   newFallbackState,
+  noProviderKeyError,
   recordUpstreamSuccess,
   runFallbackLoop,
   setExhaustionHeaders,
@@ -53,6 +54,8 @@ import { logRequest } from './request-log.js';
 import { startStreamKeepalive, streamKeepaliveMs } from './stream-keepalive.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
 import type { CompletionOptions } from '../providers/base.js';
+import { ToolCallAccumulator, type ToolCallAcc } from './tool-call-accumulator.js';
+import { emptyCompletionError, isReasoningOnlyEmptyCompletion } from './empty-turn.js';
 
 export interface InboundChatRequest {
   model?: string;
@@ -124,8 +127,9 @@ function resolvePin(model: string | undefined, messages: ChatMessage[], sessionI
     const strictChain = resolveModelGroupCandidates(members, resolved!.demotedDbIds);
     if (strictChain.length === 0) {
       const err = new Error(`Model '${requested}' has no enabled provider with a usable key`) as Error & { status?: number; code?: string };
-      err.status = 503;
-      err.code = 'no_providers_configured';
+      const { status, code } = noProviderKeyError();
+      err.status = status;
+      err.code = code;
       throw err;
     }
     const sticky = getStickyModel(messages, sessionId, requested);
@@ -291,6 +295,7 @@ export async function runInboundChat(
         input.responseFormat !== undefined,
         state.skipPlatforms.size ? state.skipPlatforms : undefined,
         outputReserve,
+        undefined, undefined, input.model,
       );
     },
     dispatch: async (route, attempt) => {
@@ -308,11 +313,9 @@ export async function runInboundChat(
         // Reasoning-only is an empty turn to the caller — coding agents stall
         // on a blank reply — so it fails over like an empty completion,
         // mirroring the Anthropic surface's non-streaming check (#1184).
+        // Reasoning-only skips the model for this request (#2519).
         if (!text && toolCalls.length === 0) {
-          throw Object.assign(
-            new Error(`empty completion from ${route.displayName}`),
-            result.choices?.[0]?.finish_reason === 'length' ? { skipBench: true } : {},
-          );
+          throw emptyCompletionError(route.displayName, { reasoning, finishReason: result.choices?.[0]?.finish_reason });
         }
         // #809: a bare "safe"/"unsafe" classification word from a relay is an
         // upstream filter, not the requested model — fail over like an empty
@@ -401,7 +404,11 @@ export async function runInboundChat(
       let finishReason: string | null = null;
       let outputTokens = 0;
       let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | undefined;
-      const toolAcc = new Map<number, { id?: string; name: string; args: string; thoughtSignature?: string }>();
+      // #2241: ToolCallAccumulator, not `index ?? 0`, so a delta that packs
+      // several complete calls without a valid index stays several calls.
+      const toolCallAcc = new ToolCallAccumulator();
+      const thoughtSignatures = new Map<ToolCallAcc, string>();
+      const rescuedCalls: Array<{ id?: string; name: string; args: string; thoughtSignature?: string }> = [];
       let dialectMode: 'undecided' | 'passthrough' | 'dialect' = 'undecided';
       let heldText = '';
       // Thinking deltas held until something commit-worthy arrives (#1184) —
@@ -484,14 +491,9 @@ export async function runInboundChat(
             }
           }
           for (const call of choice.delta?.tool_calls ?? []) {
-            const index = call.index ?? 0;
-            const acc = toolAcc.get(index) ?? { name: '', args: '' };
-            if (call.id && !acc.id) acc.id = call.id;
-            if (call.function?.name) acc.name += call.function.name;
-            if (call.function?.arguments) acc.args += call.function.arguments;
+            const acc = toolCallAcc.add(call);
             const signature = call.thought_signature ?? call.thoughtSignature;
-            if (typeof signature === 'string' && !acc.thoughtSignature) acc.thoughtSignature = signature;
-            toolAcc.set(index, acc);
+            if (typeof signature === 'string' && signature && !thoughtSignatures.has(acc)) thoughtSignatures.set(acc, signature);
           }
         }
 
@@ -511,12 +513,7 @@ export async function runInboundChat(
               commit();
               wire.sendTextDelta(res, route, rescue.cleanText);
             }
-            rescue.calls.forEach((call, index) => {
-              toolAcc.set(10_000 + index, {
-                name: call.name,
-                args: call.arguments,
-              });
-            });
+            for (const call of rescue.calls) rescuedCalls.push({ name: call.name, args: call.arguments });
           } else {
             commit();
             wire.sendTextDelta(res, route, heldText);
@@ -524,7 +521,10 @@ export async function runInboundChat(
           heldText = '';
         }
 
-        const toolCalls: ChatToolCall[] = [...toolAcc.values()]
+        const toolCalls: ChatToolCall[] = [
+          ...toolCallAcc.entries().map(call => ({ ...call, thoughtSignature: thoughtSignatures.get(call) })),
+          ...rescuedCalls,
+        ]
           .filter(call => call.name)
           .map((call, index) => ({
             id: call.id || `call_${Date.now()}_${index}`,
@@ -558,10 +558,7 @@ export async function runInboundChat(
         // hop is invisible to the client.
         if (!text && toolCalls.length === 0) {
           if (clientGone) return 'committed';
-          throw Object.assign(
-            new Error(`empty completion from ${route.displayName}`),
-            finishReason === 'length' ? { skipBench: true } : {},
-          );
+          throw emptyCompletionError(route.displayName, { reasoning, finishReason });
         }
         // #809: bare "safe"/"unsafe" classification output from a relay is an
         // upstream filter, not the requested model — fail over like an empty
@@ -604,7 +601,9 @@ export async function runInboundChat(
         );
         return 'done';
       } catch (error: any) {
-        if (!committed) throw error;
+        // After a #1642 commit a reasoning-only turn sent thinking, never an
+        // answer: the next model answers on this stream (#2519).
+        if (!committed || isReasoningOnlyEmptyCompletion(error)) throw error;
         wire.sendStreamError?.(res, sanitizeProviderErrorMessage(error.message));
         if (!res.writableEnded) res.end();
         logRequest(

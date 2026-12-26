@@ -1,6 +1,7 @@
 {
   "name": "victalejo",
-  "version": "0.8.6",
+  "mcpName": "io.github.victalejo/llmapi",
+  "version": "0.10.0",
   "description": "Set up coding agents to use the Victalejo LLM gateway",
   "license": "MIT",
   "keywords": [
@@ -33,6 +34,7 @@
     "dist/doctor.d.ts",
     "dist/keys.js",
     "dist/keys.d.ts",
+    "dist/mcp",
     "dist/models.js",
     "dist/models.d.ts",
     "dist/opencode-credential.js",
@@ -41,6 +43,8 @@
     "dist/tools.d.ts",
     "dist/types.js",
     "dist/types.d.ts",
+    "dist/undo-codex.js",
+    "dist/undo-codex.d.ts",
     "tools.json"
   ],
   "scripts": {
@@ -53,7 +57,7 @@
     "node": ">=20.18.0"
   },
   "dependencies": {
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.0",
     "jsonc-parser": "^3.3.1",
     "yaml": "^2.9.0"
   },

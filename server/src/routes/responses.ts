@@ -42,7 +42,7 @@ import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive
 import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { samplingParamSchemaFields, pickSamplingParams, type ResponseFormat } from '../lib/sampling-params.js';
 import { enforceJsonContent } from '../lib/structured-output.js';
-import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
+import { midStreamErrorMessage, sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { isClientAbortError, newClientAbortError, newHedgeAbortError, isUpstreamClassificationOutput } from '../lib/error-classify.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
@@ -57,6 +57,8 @@ import {
 } from '../services/fusion.js';
 import { applyDecisionRouting, routingStrategyHeader } from '../services/routing-decision.js';
 import { resolveListedClaudeAlias } from '../services/anthropic-map.js';
+import { ToolCallAccumulator, type ToolCallAcc } from '../lib/tool-call-accumulator.js';
+import { emptyCompletionError } from '../lib/empty-turn.js';
 
 export const responsesRouter = Router();
 
@@ -87,7 +89,6 @@ function isAutoModel(modelId: string | undefined): boolean {
 // over invisibly).
 // ─────────────────────────────────────────────────────────────────────────
 
-const MAX_RETRIES = 20;
 
 function newId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(18).toString('hex')}`;
@@ -853,6 +854,10 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   // GET /v1/models routes through the Claude family map instead (a pinned
   // model, auto, or a tier pool), the same as on /v1/messages.
   const claudeAlias = resolveListedClaudeAlias(reqData.model);
+  if (claudeAlias?.kind === 'refused') {
+    res.status(400).json({ error: { message: claudeAlias.message, type: 'invalid_request_error', code: 'model_not_found', param: 'model' } });
+    return;
+  }
   const routedModel = claudeAlias?.kind === 'model' ? claudeAlias.modelId : claudeAlias ? 'auto' : requestedModelLabel;
   const aliasTierChain = claudeAlias?.kind === 'tier' ? resolveModelGroupCandidates(claudeAlias.dbIds) : [];
 
@@ -1290,7 +1295,6 @@ export async function handleResponses(req: Request, res: Response): Promise<void
   if (routingPick && !res.headersSent) res.setHeader('X-FreeLLM-Routing-Strategy', routingStrategyHeader(routingPick));
 
   await runFallbackLoop({
-    maxRetries: MAX_RETRIES,
     state,
     attemptLog,
     requireVision: hasImage,
@@ -1305,7 +1309,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
       // size latched onto state so the existing size gates in router.ts skip
       // low-TPM / small-context models on retry.
       const routingTotal = fallbackRoutingTokens(state, estimatedTotal, outputReserve);
-      return routeRequest(routingTotal, state.skipKeys.size > 0 ? state.skipKeys : undefined, preferredModel, hasImage, wantsTools, state.skipModels.size > 0 ? state.skipModels : undefined, groupChain ?? resolvedChain?.chain, completionOpts.response_format !== undefined, state.skipPlatforms.size > 0 ? state.skipPlatforms : undefined, outputReserve, taskType, resolvedChain?.strategyOverride);
+      return routeRequest(routingTotal, state.skipKeys.size > 0 ? state.skipKeys : undefined, preferredModel, hasImage, wantsTools, state.skipModels.size > 0 ? state.skipModels : undefined, groupChain ?? resolvedChain?.chain, completionOpts.response_format !== undefined, state.skipPlatforms.size > 0 ? state.skipPlatforms : undefined, outputReserve, taskType, resolvedChain?.strategyOverride, routedModel);
     },
     dispatch: async (route, attempt, ctx) => {
       const contextBudget = routeOutputBudget(route, estimatedInputTokens);
@@ -1331,13 +1335,19 @@ export async function handleResponses(req: Request, res: Response): Promise<void
         let msgText = '';
         // output_index of the open text item (valid while msgItemId !== null).
         let textOutputIndex = 0;
-        // tool-call accumulator keyed by the provider's tool_call index
-        const toolAcc = new Map<number, { outputIndex: number; itemId: string; callId: string; name: string; args: string }>();
+        // function_call output items, in the order they were opened. Streamed
+        // calls are keyed by their ToolCallAccumulator entry (#2241: routing by
+        // `index ?? 0` welded packed parallel calls into one item); rescued
+        // inline calls by a synthetic number.
+        const toolCallRouter = new ToolCallAccumulator();
+        const toolAcc = new Map<ToolCallAcc | number, { outputIndex: number; itemId: string; callId: string; name: string; args: string }>();
         let totalOutputTokens = 0;
         // #764: thinking tokens are tracked separately so the final Response
         // object can report `output_tokens_details.reasoning_tokens` truthfully
         // instead of a hardcoded 0.
         let totalReasoningTokens = 0;
+        // Thinking seen before any answer: decides a reasoning-only empty turn (#2519).
+        let reasoningBeforeAnswer = '';
         // #764: ttfb = first token of ANY kind (content or reasoning), recorded
         // in the pump loop; commit() only backfills streams that never produced
         // one. This path previously logged no ttfb at all, so Analytics showed
@@ -1450,6 +1460,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             // reflects the real head-of-stream, and count thinking tokens as
             // real output consumption.
             const reasoning = streamReasoningText(chunk);
+            if (msgText.length === 0 && reasoning.length > 0) reasoningBeforeAnswer += reasoning;
             if (ttfbMs === null && (text.length > 0 || reasoning.length > 0)) {
               ttfbMs = Date.now() - start;
             }
@@ -1483,8 +1494,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
 
             // Tool-call deltas → function_call item + argument deltas.
             for (const tc of delta.tool_calls ?? []) {
-              const idx = (tc as any).index ?? 0;
-              let acc = toolAcc.get(idx);
+              const call = toolCallRouter.add(tc);
+              let acc = toolAcc.get(call);
               if (!acc) {
                 // First time we see this tool call: open a new output item.
                 commit();
@@ -1495,15 +1506,15 @@ export async function handleResponses(req: Request, res: Response): Promise<void
                   sse('response.output_item.done', { output_index: textOutputIndex, item: { id: msgItemId, type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: msgText, annotations: [] }] } });
                   msgItemId = null;
                 }
-                acc = { outputIndex: outputIndex++, itemId: newId('fc'), callId: tc.id || newId('call'), name: tc.function?.name ?? '', args: '' };
-                toolAcc.set(idx, acc);
+                acc = { outputIndex: outputIndex++, itemId: newId('fc'), callId: tc.id || newId('call'), name: call.name, args: '' };
+                toolAcc.set(call, acc);
                 sse('response.output_item.added', {
                   output_index: acc.outputIndex,
                   item: { id: acc.itemId, type: 'function_call', status: 'in_progress', call_id: acc.callId, name: acc.name, arguments: '' },
                 });
               }
               const argFrag = tc.function?.arguments ?? '';
-              if (tc.function?.name && !acc.name) acc.name = tc.function.name;
+              acc.name = call.name;
               if (argFrag) {
                 acc.args += argFrag;
                 sse('response.function_call_arguments.delta', { item_id: acc.itemId, output_index: acc.outputIndex, delta: argFrag });
@@ -1577,10 +1588,8 @@ export async function handleResponses(req: Request, res: Response): Promise<void
             // finish_reason 'length' = the model spent the whole output budget
             // on hidden reasoning before any visible text: fail over, but skip
             // the cooldown/penalty (not a provider-health signal).
-            throw Object.assign(
-              new Error(`empty completion from ${route.displayName}`),
-              upstreamFinish === 'length' ? { skipBench: true } : {},
-            );
+            // Reasoning-only skips the model for this request (#2519).
+            throw emptyCompletionError(route.displayName, { reasoning: reasoningBeforeAnswer, finishReason: upstreamFinish });
           }
 
           // A truncated or filtered turn ends as `incomplete`, not `completed`,
@@ -1666,7 +1675,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
               error: safe,
             });
             logRequest(route.platform, route.modelId, route.keyId, 'error', estimatedInputTokens, 0, Date.now() - start, safe, ttfbMs, null, null, 'http', failureAttributionFor(streamErr));
-            try { sse('response.failed', { response: { id: responseId, object: 'response', status: 'failed', error: { message: `Provider error (${route.displayName}): stream interrupted`, type: 'stream_error' } } }); } catch { /* socket gone */ }
+            try { sse('response.failed', { response: { id: responseId, object: 'response', status: 'failed', error: { message: midStreamErrorMessage(route.displayName, streamErr), type: 'stream_error' } } }); } catch { /* socket gone */ }
             try { if (!res.writableEnded) res.end(); } catch { /* socket gone */ }
             return 'committed';
           }
@@ -1727,10 +1736,7 @@ export async function handleResponses(req: Request, res: Response): Promise<void
       // Empty completion → fail over via the shared loop (see the streaming
       // path); finish_reason 'length' skips the cooldown/penalty.
       if (!text && toolCalls.length === 0) {
-        throw Object.assign(
-          new Error(`empty completion from ${route.displayName}`),
-          result.choices[0]?.finish_reason === 'length' ? { skipBench: true } : {},
-        );
+        throw emptyCompletionError(route.displayName, { reasoning: completionReasoningText(result), finishReason: result.choices[0]?.finish_reason });
       }
       // #809 / quota notices: an upstream classification word or a relay
       // quota notice in place of the reply is a dead turn — fail over.

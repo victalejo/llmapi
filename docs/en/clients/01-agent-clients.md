@@ -222,6 +222,17 @@ this table—including Cline, Aider, Goose, Codex, Continue, OpenCode, Qwen,
 Roo, Kilo, Crush, MiMo Code, AtomCode, OpenClaw, Hermes Agent, Pi, Reasonix, ZCode, Zero, QwenPaw, and DeepSeek Harness—expect their configured
 base URL to include `/v1`.
 
+`setup-codex` writes the provider to `~/.codex/config.toml` (`$CODEX_HOME` when
+set). The key goes into `~/.codex/.env` (mode 0600) as `FREELLMAPI_API_KEY`,
+which Codex loads at startup, so nothing needs exporting; `config.toml` only
+names it with `env_key`.
+
+The ChatGPT desktop app reads the same file, so it switches to FreeLLMAPI too.
+To go back, press **Undo** on the Codex card in the desktop app, or run
+`npx freellmapi setup-codex --undo`. Both restore your earlier model settings and
+keep everything else in the file. Uninstalling FreeLLMAPI does not change Codex,
+so undo it first, or run the command afterwards.
+
 Codex prints "Model metadata for `auto` not found" on every run because it
 does not know the gateway's model ids. To give it real metadata (context
 window, image support), point the provider's `model_catalog_url` at
@@ -244,10 +255,14 @@ every provider as a route under `llm-pi-ai.providers` in
 `freellmapi` route there — `api: openai-completions`, the gateway's `/v1`
 base URL, and the live catalog as the route's `models` list, which DSH
 requires for a provider its installed catalog does not ship — and makes
-`freellmapi/auto` the default model. The key goes into `$DSH_HOME/.env`
-(mode 0600) as `FREELLMAPI_API_KEY`, the environment layer DSH reads on its
-own, so nothing needs exporting. Both writes are structural merges: other
-routes, comments, and settings in the file are left as they were.
+`freellmapi/auto` the default model. Current DSH releases apply
+`$DSH_HOME/cordis.patch.yml` to every profile instead, so the same settings
+also go there; `settings.yaml` is skipped once DSH has imported it
+(`settings.yaml.imported` exists and `settings.yaml` does not). The key goes
+into `$DSH_HOME/.env` (mode 0600) as `FREELLMAPI_API_KEY`, the environment
+layer DSH reads on its own, so nothing needs exporting. All writes are
+structural merges: other routes, comments, and settings in the file are left
+as they were.
 
 ```bash
 npx freellmapi setup-dsh --url http://localhost:3001 --api-key <unified-key>
@@ -541,8 +556,8 @@ Ollama emulation is off by default. Enable one of these modes on
   published port — use `key-required` for Docker deployments.
 - `key-required`: clients must send `Authorization: Bearer <unified-key>`.
 
-The exact endpoints are `/api/tags`, `/api/chat`, `/api/generate`, `/api/show`,
-`/api/version`, `/api/embed`, and legacy `/api/embeddings`. Streaming uses
+The exact endpoints are `/api/tags`, `/api/ps`, `/api/chat`, `/api/generate`,
+`/api/show`, `/api/version`, `/api/embed`, and legacy `/api/embeddings`. Streaming uses
 newline-delimited JSON, not SSE. Point Zed, JetBrains AI Assistant, or another
 Ollama-capable client at `http://localhost:3001`.
 
@@ -563,6 +578,9 @@ because URLs routinely leak into shell history, reverse-proxy logs, and
 telemetry.
 
 ## MCP server
+
+> To let an agent install and set up FreeLLMAPI for you, use the
+> [setup MCP server](03-setup-mcp.md). This section is about the router's own `/mcp` endpoint.
 
 On top of the OpenAI-compatible API, the router is an **MCP server**: agents can ask a
 FreeLLMAPI model to perform a text task and introspect the gateway mid-session (usable

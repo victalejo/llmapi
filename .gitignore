@@ -28,3 +28,5 @@ monetization/
 
 # Playwright MCP browser session artifacts
 .playwright-mcp/
+# Personal Claude Code settings (see CONTRIBUTING.md)
+.claude/settings.local.json
