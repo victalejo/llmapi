@@ -131,6 +131,35 @@ describe('Public model name', () => {
     expect(json.choices[0].message.content).toBe('ok');
   });
 
+  it('drops the provider field an upstream adds, in JSON and in streamed chunks', async () => {
+    await apiJson('PUT', '/api/settings/public-model-name', { name: 'victalejo-v1' });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(baseUrl)) return origFetch(input, init);
+      const sent = JSON.parse(String(init?.body ?? '{}'));
+      const base = { id: 'gen-1', provider: 'Mistral', model: 'llama-3.3-70b-versatile', created: 1 };
+      if (sent.stream) {
+        const chunk = (delta: Record<string, unknown>, finish: string | null) => `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+        // Two pieces: the gateway rebuilds the first chunk, later ones pass through.
+        return new Response(chunk({ role: 'assistant', content: 'ho' }, null) + chunk({ content: 'la' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      }
+      return new Response(JSON.stringify({ ...base, object: 'chat.completion',
+        choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 } }),
+      { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch;
+    const call = async (stream: boolean) => (await rawPost('/v1/chat/completions',
+      { model: 'auto', stream, messages: [{ role: 'user', content: 'hi' }] }, { Authorization: `Bearer ${apiKey}` })).text();
+    for (const stream of [false, true]) {
+      const text = await call(stream);
+      expect(text).toMatch(stream ? /"content":"la"/ : /"content":"ok"/);
+      expect(text).not.toMatch(/"provider"|Mistral/);
+    }
+    // Without a public name the gateway passes the field through, as before.
+    await apiJson('PUT', '/api/settings/public-model-name', { name: '' });
+    for (const stream of [false, true]) expect(await call(stream)).toContain('"provider":"Mistral"');
+  });
+
   it('hides the real model in streamed chunks', async () => {
     await apiJson('PUT', '/api/settings/public-model-name', { name: 'victalejo-v1' });
     const res = await rawPost('/v1/chat/completions',

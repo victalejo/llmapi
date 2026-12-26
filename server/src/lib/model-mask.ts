@@ -8,7 +8,9 @@ import { brandErrorBody, brandStreamErrors, redactProviderNames, redactProviderN
 // (JSON bodies and streamed SSE / NDJSON chunks alike) reads as this name, the
 // `_routed_via` body field is dropped, and the routing headers that name the
 // provider or model (X-Routed-Via, X-Provider, X-Model, fallback trail...) are
-// not sent.
+// not sent. A top-level `provider` field (OpenRouter-style upstreams add one,
+// and the gateway's own embeddings, rerank, search and image responses carry
+// one) is dropped too.
 //
 // The real route is still recorded in the request log and analytics. A request
 // that also carries a valid dashboard session (X-Dashboard-Token, as the
@@ -36,6 +38,9 @@ export const MASKED_HEADERS: ReadonlySet<string> = new Set([
 
 const MODEL_KEYS: ReadonlySet<string> = new Set(['model', 'modelVersion', 'model_version']);
 const HIDDEN_KEYS: ReadonlySet<string> = new Set(['_routed_via']);
+// Only at the top of a response or stream event: deeper down, a key by that
+// name can be ordinary data.
+const TOP_LEVEL_HIDDEN_KEYS: ReadonlySet<string> = new Set(['provider']);
 
 export function getPublicModelName(): string {
   try {
@@ -54,17 +59,39 @@ export function setPublicModelName(name: string): string {
 }
 
 /** A copy of `value` with every model field renamed and routing fields removed. */
-export function maskModelInValue(value: unknown, publicName: string): unknown {
-  if (Array.isArray(value)) return value.map(item => maskModelInValue(item, publicName));
+export function maskModelInValue(value: unknown, publicName: string, topLevel = true): unknown {
+  if (Array.isArray(value)) return value.map(item => maskModelInValue(item, publicName, topLevel));
   if (value === null || typeof value !== 'object') return value;
   const out: Record<string, unknown> = {};
   for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
-    if (HIDDEN_KEYS.has(key)) continue;
+    if (HIDDEN_KEYS.has(key) || (topLevel && TOP_LEVEL_HIDDEN_KEYS.has(key))) continue;
     out[key] = MODEL_KEYS.has(key) && typeof inner === 'string'
       ? publicName
-      : maskModelInValue(inner, publicName);
+      : maskModelInValue(inner, publicName, false);
   }
   return out;
+}
+
+/** Each JSON line of `text` (a body, an SSE `data:` line or an NDJSON line)
+ *  without its top-level `provider` field. Other lines stay byte for byte. */
+function dropTopLevelHidden(text: string): string {
+  if (!text.includes('"provider"')) return text;
+  return text.split('\n').map((line) => {
+    const prefix = line.startsWith('data: ') ? 'data: ' : line.startsWith('data:') ? 'data:' : '';
+    const payload = line.slice(prefix.length);
+    if (!payload.trimStart().startsWith('{') || !payload.includes('"provider"')) return line;
+    let event: unknown;
+    try {
+      event = JSON.parse(payload);
+    } catch {
+      return line;
+    }
+    if (!event || typeof event !== 'object' || Array.isArray(event)) return line;
+    const record = event as Record<string, unknown>;
+    if (![...TOP_LEVEL_HIDDEN_KEYS].some(key => Object.hasOwn(record, key))) return line;
+    const kept = Object.fromEntries(Object.entries(record).filter(([key]) => !TOP_LEVEL_HIDDEN_KEYS.has(key)));
+    return prefix + JSON.stringify(kept);
+  }).join('\n');
 }
 
 const MODEL_FIELD_RE = /"(model|modelVersion|model_version)"(\s*):(\s*)"(?:[^"\\]|\\.)*"/g;
@@ -75,7 +102,7 @@ const ROUTED_VIA_RE = /,\s*"_routed_via"\s*:\s*\{[^{}]*\}|"_routed_via"\s*:\s*\{
 /** The same masking, on serialized JSON / SSE / NDJSON text. */
 export function maskModelInText(text: string, publicName: string): string {
   const quoted = JSON.stringify(publicName);
-  return text
+  return dropTopLevelHidden(text)
     .replace(ROUTED_VIA_RE, '')
     .replace(MODEL_FIELD_RE, (_m, key: string, a: string, b: string) => `"${key}"${a}:${b}${quoted}`);
 }
