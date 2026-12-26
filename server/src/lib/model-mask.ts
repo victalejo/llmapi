@@ -13,6 +13,8 @@ import { brandErrorBody, brandStreamErrors, redactProviderNames, redactProviderN
 // embeddings, rerank, search and image responses carry one), `_provider`
 // (moderations), `_fusion` (each fusion panel member's platform) and any
 // `x_*` extension (a vendor's, like x_groq, or the gateway's x_fusion).
+// Fusion's Responses surface lists its route in `metadata` (fusion_panel,
+// fusion_judge: "platform/model"); those two entries are dropped as well.
 //
 // The real route is still recorded in the request log and analytics. A request
 // that also carries a valid dashboard session (X-Dashboard-Token, as the
@@ -44,7 +46,13 @@ const HIDDEN_KEYS: ReadonlySet<string> = new Set(['_routed_via']);
 // name can be ordinary data. OpenAI's schema defines no `x_*` field.
 const TOP_LEVEL_HIDDEN_KEYS: ReadonlySet<string> = new Set(['provider', '_provider', '_fusion']);
 const isTopLevelHidden = (key: string): boolean => TOP_LEVEL_HIDDEN_KEYS.has(key) || key.startsWith('x_');
-const TOP_LEVEL_HIDDEN_HINT = /"(?:provider|_provider|_fusion|x_[^"]*)"\s*:/;
+// Entries of a `metadata` object, at any depth (a Responses body or the
+// `response` of a stream event).
+const METADATA_HIDDEN_KEYS: ReadonlySet<string> = new Set(['fusion_panel', 'fusion_judge']);
+const HIDDEN_FIELD_HINT = /"(?:provider|_provider|_fusion|x_[^"]*|fusion_panel|fusion_judge)"\s*:/;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function getPublicModelName(): string {
   try {
@@ -69,6 +77,11 @@ export function maskModelInValue(value: unknown, publicName: string, topLevel = 
   const out: Record<string, unknown> = {};
   for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
     if (HIDDEN_KEYS.has(key) || (topLevel && isTopLevelHidden(key))) continue;
+    if (key === 'metadata' && isPlainObject(inner)) {
+      const kept = Object.fromEntries(Object.entries(inner).filter(([entry]) => !METADATA_HIDDEN_KEYS.has(entry)));
+      out[key] = maskModelInValue(kept, publicName, false);
+      continue;
+    }
     out[key] = MODEL_KEYS.has(key) && typeof inner === 'string'
       ? publicName
       : maskModelInValue(inner, publicName, false);
@@ -76,25 +89,31 @@ export function maskModelInValue(value: unknown, publicName: string, topLevel = 
   return out;
 }
 
+function hasHiddenMetadata(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasHiddenMetadata);
+  if (!isPlainObject(value)) return false;
+  return Object.entries(value).some(([key, inner]) =>
+    (key === 'metadata' && isPlainObject(inner) && Object.keys(inner).some(entry => METADATA_HIDDEN_KEYS.has(entry)))
+    || hasHiddenMetadata(inner));
+}
+
 /** Each JSON line of `text` (a body, an SSE `data:` line or an NDJSON line)
- *  without its top-level hidden fields. Other lines stay byte for byte. */
-function dropTopLevelHidden(text: string): string {
-  if (!TOP_LEVEL_HIDDEN_HINT.test(text)) return text;
+ *  that carries a hidden field, masked as a value. Other lines stay byte for byte. */
+function maskHiddenFieldLines(text: string, publicName: string): string {
+  if (!HIDDEN_FIELD_HINT.test(text)) return text;
   return text.split('\n').map((line) => {
     const prefix = line.startsWith('data: ') ? 'data: ' : line.startsWith('data:') ? 'data:' : '';
     const payload = line.slice(prefix.length);
-    if (!payload.trimStart().startsWith('{') || !TOP_LEVEL_HIDDEN_HINT.test(payload)) return line;
+    if (!payload.trimStart().startsWith('{') || !HIDDEN_FIELD_HINT.test(payload)) return line;
     let event: unknown;
     try {
       event = JSON.parse(payload);
     } catch {
       return line;
     }
-    if (!event || typeof event !== 'object' || Array.isArray(event)) return line;
-    const record = event as Record<string, unknown>;
-    if (!Object.keys(record).some(isTopLevelHidden)) return line;
-    const kept = Object.fromEntries(Object.entries(record).filter(([key]) => !isTopLevelHidden(key)));
-    return prefix + JSON.stringify(kept);
+    if (!isPlainObject(event)) return line;
+    if (!Object.keys(event).some(isTopLevelHidden) && !hasHiddenMetadata(event)) return line;
+    return prefix + JSON.stringify(maskModelInValue(event, publicName));
   }).join('\n');
 }
 
@@ -106,7 +125,7 @@ const ROUTED_VIA_RE = /,\s*"_routed_via"\s*:\s*\{[^{}]*\}|"_routed_via"\s*:\s*\{
 /** The same masking, on serialized JSON / SSE / NDJSON text. */
 export function maskModelInText(text: string, publicName: string): string {
   const quoted = JSON.stringify(publicName);
-  return dropTopLevelHidden(text)
+  return maskHiddenFieldLines(text, publicName)
     .replace(ROUTED_VIA_RE, '')
     .replace(MODEL_FIELD_RE, (_m, key: string, a: string, b: string) => `"${key}"${a}:${b}${quoted}`);
 }

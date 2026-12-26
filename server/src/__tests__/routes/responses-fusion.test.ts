@@ -14,6 +14,7 @@ vi.mock('../../services/fusion.js', async (importOriginal) => {
 import type { Express } from 'express';
 import { createApp } from '../../app.js';
 import { initDb, getUnifiedApiKey } from '../../db/index.js';
+import { setPublicModelName } from '../../lib/model-mask.js';
 
 async function post(app: Express, body: unknown, key: string) {
   const server = app.listen(0, '127.0.0.1');
@@ -105,6 +106,26 @@ describe('POST /v1/responses virtual Fusion model', () => {
       config: { strategy: 'best_of', k: 2, expose_panel: true },
       vision: false,
     });
+  });
+
+  it('does not name the panel or judge once a public model name is set', async () => {
+    const result = fusionResult();
+    result.response._fusion.judge = { platform: 'cerebras', model: 'qwen-3-235b' } as any;
+    mockRunFusion.mockResolvedValue(result);
+    setPublicModelName('victalejo-v1');
+    try {
+      for (const stream of [false, true]) {
+        const { status, text, headers } = await post(app, { model: 'fusion', input: 'hola', stream }, key);
+        expect(status).toBe(200);
+        const body = stream ? eventPayload(text, 'response.completed').response : JSON.parse(text);
+        expect(body.model).toBe('victalejo-v1');
+        expect(body.metadata).toEqual({ fusion: 'true', fusion_synthesized: 'false', fusion_strategy: 'best_of' });
+        expect(text).not.toMatch(/google|gemini|cerebras|qwen|fusion_panel|fusion_judge/);
+        expect(headers.get('x-routed-via')).toBeNull();
+      }
+    } finally {
+      setPublicModelName('');
+    }
   });
 
   it('emits a Responses SSE sequence for a streamed Fusion judge', async () => {
