@@ -13,7 +13,7 @@ import { toast } from '@/lib/toast'
 import type { FallbackEntry } from '@/lib/routing'
 import { scopeCandidates, shouldOfferModelPicker, type ScopeCandidate } from '@/lib/model-scope-selection'
 import { invalidateSearchQueries, SEARCH_PROVIDERS } from '@/lib/search'
-import { GetKeyLink, LISTED_PLATFORMS, PLATFORMS } from './shared'
+import { GetKeyLink, LISTED_PLATFORMS, PLATFORMS, SpecialistKeyHelp } from './shared'
 import { noticeText, type KeyNotice } from './key-notice-text'
 
 /** A key that just landed, plus the models the picker should offer for it.
@@ -202,7 +202,7 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
             value={platform}
             options={platformOptions}
             onSelect={v => {
-              if (v !== platform && (speechFlow || v === 'speechflow')) { setApiKey(''); setAccountId('') }
+              if (v !== platform && (speechFlow || v === 'speechflow' || ['cloudinary', 'nyckel', 'apiverve', 'replicavox'].includes(platform) || ['cloudinary', 'nyckel', 'apiverve', 'replicavox'].includes(v))) { setApiKey(''); setAccountId('') }
               setPlatform(v as Platform)
             }}
             ariaLabel={t('keys.platform')}
@@ -268,6 +268,7 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
               </button>
             )}
           </div>
+          <SpecialistKeyHelp platform={platform} />
           {severalMode ? (
             <Textarea
               value={apiKey}
@@ -290,7 +291,7 @@ export function AddKeyForm({ onSuccess, initialPlatform }: { onSuccess: (offer?:
           {addAttempted && <FieldError error={keyError} />}
           {isKeyless && (
             <p className="text-[11px] text-muted-foreground">
-              {t('keys.keyOptionalHint')}
+              {t(platform === 'hfspaces' ? 'keys.spacesTokenHint' : 'keys.keyOptionalHint')}
             </p>
           )}
         </div>

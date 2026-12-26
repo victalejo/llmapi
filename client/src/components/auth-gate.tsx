@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, ShieldCheck } from 'lucide-react'
+import { Loader2, ShieldCheck, WifiOff } from 'lucide-react'
 import { API_BASE, apiFetch, setToken, UNAUTHORIZED_EVENT, type ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogPopup, DialogTitle } from '@/components/ui/dialog'
 import { FieldError } from '@/components/ui/field-error'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
@@ -465,6 +466,7 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
         ? t('validation.email')
         : null
   const currentPwError = !currentPassword ? t('validation.required') : null
+  const newValueDescribedBy = attempted && newValueError ? 'cred-new-value-error' : undefined
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -497,14 +499,14 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}
-    >
-      <div className="w-full max-w-sm rounded-3xl border bg-card p-6 shadow-xl">
-        <h2 className="text-base font-medium mb-1">
+    // Escape, focus trap and restore come from the shared Dialog. Outside clicks
+    // don't close it: a stray click (or a password-manager menu) would wipe the
+    // typed passwords. Closing is blocked mid-request, matching the disabled Cancel.
+    <Dialog open disablePointerDismissal onOpenChange={open => { if (!open && !busy) onClose() }}>
+      <DialogPopup maxWidth="max-w-sm">
+        <DialogTitle className="mb-1">
           {isPassword ? t('auth.changePassword') : t('auth.changeEmail')}
-        </h2>
+        </DialogTitle>
         <form onSubmit={submit} className="space-y-3 mt-4" noValidate>
           <div className="space-y-1.5">
             <Label className="text-xs" htmlFor="cred-current-password">{t('auth.currentPassword')}</Label>
@@ -515,8 +517,9 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
               onChange={e => setCurrentPassword(e.target.value)}
               placeholder={t('auth.passwordPlaceholderLogin')}
               aria-invalid={attempted && !!currentPwError}
+              aria-describedby={attempted && currentPwError ? 'cred-current-password-error' : undefined}
             />
-            {attempted && <FieldError error={currentPwError} />}
+            {attempted && <FieldError id="cred-current-password-error" error={currentPwError} />}
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs" htmlFor="cred-new-value">
@@ -529,6 +532,7 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
               onChange={e => setNewValue(e.target.value)}
               placeholder={t('auth.passwordPlaceholderSetup')}
               aria-invalid={attempted && !!newValueError}
+              aria-describedby={newValueDescribedBy}
             /> : <Input
               id="cred-new-value"
               type="email"
@@ -537,10 +541,11 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
               onChange={e => setNewValue(e.target.value)}
               placeholder={t('auth.emailPlaceholder')}
               aria-invalid={attempted && !!newValueError}
+              aria-describedby={newValueDescribedBy}
             />}
-            {attempted && <FieldError error={newValueError} />}
+            {attempted && <FieldError id="cred-new-value-error" error={newValueError} />}
           </div>
-          {error && <p className="text-destructive text-xs">{error}</p>}
+          {error && <p role="alert" className="text-destructive text-xs">{error}</p>}
           <div className="flex gap-2 pt-1">
             <Button type="button" variant="outline" className="flex-1" onClick={onClose} disabled={busy}>
               {t('common.cancel')}
@@ -552,8 +557,8 @@ export function ChangeCredentialsModal({ mode, onClose }: ChangeCredentialsModal
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogPopup>
+    </Dialog>
   )
 }
 
@@ -565,7 +570,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [oidcError, setOidcError] = useState<string | null>(() => (
     initialHash.error ? oidcErrorMessage(t, initialHash.error) : null
   ))
-  const { data, isPending, isError, refetch } = useQuery<AuthStatus>({
+  const { data, isPending, isError, isFetching, refetch } = useQuery<AuthStatus>({
     queryKey: ['auth-status'],
     queryFn: () => apiFetch('/api/auth/status'),
     retry: false,
@@ -651,7 +656,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       </Centered>
     )
   }
-  if (isError || !data) {
+  // No answer yet at all: the dashboard has nothing to show. A failed refetch
+  // keeps the last answer in `data` (react-query v5), so one network blip on
+  // window focus must not replace a signed-in app and its unsaved drafts.
+  if (!data) {
     return (
       <Centered>
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive">
@@ -676,6 +684,30 @@ export function AuthGate({ children }: { children: ReactNode }) {
   if (data.needsSetup) return <AuthForm mode="setup" onAuthed={onAuthed} oidc={data.oidc} initialOidcError={oidcError} />
   if (!data.authenticated) return <AuthForm mode="login" onAuthed={onAuthed} oidc={data.oidc} initialOidcError={oidcError} />
 
-  return <>{children}</>
+  return (
+    <>
+      {children}
+      {isError && <ServerUnreachableNotice retrying={isFetching} onRetry={() => void refetch()} />}
+    </>
+  )
+}
+
+// Shown over a signed-in app when a status refetch fails. It sits under the
+// navbar, away from the composer, and does not block the page, so whatever the
+// person was typing stays where it is.
+function ServerUnreachableNotice({ retrying, onRetry }: { retrying: boolean; onRetry: () => void }) {
+  const { t } = useI18n()
+  return (
+    <div
+      role="status"
+      className="fixed inset-x-3 top-20 z-50 mx-auto flex max-w-sm items-center gap-3 rounded-2xl bg-foreground px-4 py-2.5 text-xs text-background shadow-lg"
+    >
+      <WifiOff className="size-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">{t('auth.serverUnreachableNotice')}</span>
+      <Button size="sm" variant="secondary" className="h-7 shrink-0" onClick={onRetry} disabled={retrying}>
+        {retrying ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : t('errors.tryAgain')}
+      </Button>
+    </div>
+  )
 }
 

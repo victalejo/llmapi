@@ -12,6 +12,20 @@ No install step, no account: the package is served by the gateway itself, at
 the gateway dashboard. Below, `victalejo <command>` is short for
 `npx -y https://llm.victalejo.dev/cli/victalejo.tgz <command>`.
 
+## Let your agent set it up (MCP)
+
+`npx -y freellmapi mcp` is an MCP server that installs FreeLLMAPI, links your agent to it, helps
+you add free provider keys, tests them, and then sends tasks to free models. It works before the
+router is installed.
+
+```bash
+claude mcp add --scope user freellmapi -- npx -y freellmapi mcp
+codex mcp add freellmapi -- npx -y freellmapi mcp
+```
+
+Then say "Set up FreeLLMAPI for me". Your keys never go into the chat.
+[Other agents, all tools and security →](https://github.com/tashfeenahmed/freellmapi/blob/main/docs/en/clients/03-setup-mcp.md)
+
 ## Commands
 
 | Command | Tool |
@@ -41,6 +55,8 @@ the gateway dashboard. Below, `victalejo <command>` is short for
 | `setup-generic` | Any OpenAI-compatible client |
 | `launch` | Run Claude Code with credentials injected into the child process |
 | `launch-codex` | Run Codex the same way |
+| `mcp` | The setup MCP server, started by your agent |
+| `mcp-login` | Save the unified key for the MCP server (remote or older routers) |
 | `list` | Print the supported tools and their base URLs |
 | `keys` | Add, list, remove, or test provider keys (`keys --help`) |
 
@@ -51,8 +67,9 @@ the gateway dashboard. Below, `victalejo <command>` is short for
 | `--url URL` | Gateway base URL (default `http://localhost:3001`) |
 | `--api-key KEY` | Unified API key |
 | `--profile NAME` | Name the generated profile/provider entry |
-| `--model ID` | Pin a specific model instead of the catalog default |
+| `--model ID` | Pin a specific model, a routing strategy such as `auto:fast`, or a named chain (`auto:<profile>`) instead of the catalog default |
 | `--dry-run` | Print the diff and write nothing |
+| `--undo` | `setup-codex` only: take FreeLLMAPI back out of Codex and restore your earlier model settings |
 
 `FREELLMAPI_URL` and `FREELLMAPI_API_KEY` work in place of `--url` / `--api-key`.
 
@@ -114,6 +131,11 @@ listed, tested, and removed here. Requests accept `--url` / `FREELLMAPI_URL` and
 Every generator is non-destructive: it merges into your existing configuration
 rather than replacing it, and takes a timestamped backup before touching a file
 that already exists. `--dry-run` shows the exact diff first.
+
+Codex and the ChatGPT desktop app read the same settings file, so `setup-codex`
+switches both. `npx freellmapi setup-codex --undo` puts your earlier settings
+back and keeps everything Codex added since. It needs no running gateway, so it
+also works after you uninstall FreeLLMAPI.
 
 The two `launch` commands never write credentials to disk at all — they inject
 them into the child process environment for that run only.

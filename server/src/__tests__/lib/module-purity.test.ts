@@ -37,12 +37,17 @@ const PURE_MODULES = [
   'budget.ts',
   // Shared by the provider, media and embeddings request paths (#1331).
   'credential.ts',
+  // One empty-turn rule for every chat surface (#2519).
+  'empty-turn.ts',
   'error-classify.ts',
   // Signal handling for the container's PID 1; the server, DB and process are injected.
+  'google-aliases.ts',
   'graceful-shutdown.ts',
   'header-value.ts',
   // Socket peer and the nearest proxy's hop decide locality; nothing is injected (#1884).
   'loopback.ts',
+  // Vendor-documented capability table (#2260); catalog sync and model-state import it.
+  'model-capabilities.ts',
   'provider-identity.ts',
   'provider-size-parser.ts',
   'retry-hint.ts',
@@ -58,6 +63,8 @@ const PURE_MODULES = [
   // the deltas it is fed.
   'tool-call-accumulator.ts',
   'tool-call-rescue.ts',
+  // Wrapped year video: payload builder and the December gate (env and date are passed in).
+  'wrapped-video.ts',
   // Type-only imports today; listed so they stay that way.
   'client-classifier.ts',
   'content.ts',
