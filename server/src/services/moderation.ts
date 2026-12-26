@@ -19,6 +19,7 @@ import { getDb } from '../db/index.js';
 import { getClientContext } from '../lib/client-context.js';
 import { decrypt } from '../lib/crypto.js';
 import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { checkMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
@@ -302,8 +303,16 @@ export async function runModerations(
       };
     } catch (err: any) {
       const e = err instanceof ModerationError ? err : new ModerationError(String(err?.message ?? err), 502);
-      logModerationRequest(row, 'error', Date.now() - started, e.message.slice(0, 300));
-      lastError = e;
+      // The request log keeps the cause (keys, tokens and URLs removed). The
+      // caller never learns a custom endpoint's host or address, which the URL
+      // guard's reasons and a relay's error bodies can carry.
+      const detail = sanitizeProviderErrorMessage(e.message);
+      logModerationRequest(row, 'error', Date.now() - started, detail.slice(0, 300));
+      lastError = new ModerationError(
+        row.platform === 'custom' ? `custom moderation endpoint failed (status ${e.status})` : detail,
+        e.status,
+        e.retryAfterSec,
+      );
     }
   }
 

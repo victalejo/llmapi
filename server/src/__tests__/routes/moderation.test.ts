@@ -262,6 +262,19 @@ describe('POST /v1/moderations route', () => {
     expect(body.results).toEqual([{ flagged: true, categories: { violence: true }, category_scores: { violence: 0.9 } }]);
   });
 
+  it('does not tell the caller a failed custom endpoint\'s host or address', async () => {
+    insertCustomEndpoint('https://relay.example/v1', ['omni-moderation-latest']);
+    stubPublicDns('169.254.169.254'); // the URL guard blocks a cloud metadata address
+    const calls = mockModeration([]);
+    const { status, body } = await postModeration({ input: 'x' }, getUnifiedApiKey());
+    expect(status).toBe(502);
+    expect(calls).toEqual([]);
+    expect(body.error.message).toContain('custom moderation endpoint failed (status 502)');
+    expect(body.error.message).not.toMatch(/relay\.example|169\.254/);
+    const logged = getDb().prepare("SELECT error FROM requests WHERE request_type = 'moderation' ORDER BY id DESC LIMIT 1").get() as { error: string };
+    expect(logged.error).toContain('169.254.169.254');
+  });
+
   it('answers a Mistral result with the OpenAI fields', async () => {
     insertKey('mistral');
     mockModeration([{ platform: 'mistral', response: { model: 'mistral-moderation-2603', results: [
