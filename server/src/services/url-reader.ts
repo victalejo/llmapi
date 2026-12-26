@@ -25,6 +25,13 @@ const USER_AGENT = 'Mozilla/5.0 (compatible; victalejo-chat-reader/1)';
 
 export class UrlReadError extends Error {}
 
+/** The address is not public: asking again will not change that. */
+export class NotPublicError extends UrlReadError {
+  constructor() {
+    super('Esa dirección no es pública.');
+  }
+}
+
 export interface ResolvedAddress {
   address: string;
   family: number;
@@ -81,7 +88,7 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 export async function resolvePublic(url: URL, opts: ReadUrlOptions, signal: AbortSignal): Promise<ResolvedAddress> {
   const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
   const isPublic = opts.isPublic ?? defaultIsPublic;
-  if (host === 'localhost' || host.endsWith('.localhost')) throw new UrlReadError('Esa dirección no es pública.');
+  if (host === 'localhost' || host.endsWith('.localhost')) throw new NotPublicError();
   let addresses: ResolvedAddress[];
   if (net.isIP(host)) {
     addresses = [{ address: host, family: net.isIP(host) }];
@@ -93,7 +100,7 @@ export async function resolvePublic(url: URL, opts: ReadUrlOptions, signal: Abor
     }
   }
   if (addresses.length === 0) throw new UrlReadError(`No se encontró el sitio ${host}.`);
-  if (!addresses.every(a => isPublic(a.address))) throw new UrlReadError('Esa dirección no es pública.');
+  if (!addresses.every(a => isPublic(a.address))) throw new NotPublicError();
   return addresses[0];
 }
 

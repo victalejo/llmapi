@@ -3,7 +3,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { classifyIp } from '../lib/url-guard.js';
-import { pinnedLookup, resolvePublic, UrlReadError, type ReadUrlOptions } from './url-reader.js';
+import { NotPublicError, pinnedLookup, resolvePublic, UrlReadError, type ReadUrlOptions } from './url-reader.js';
 import type { RunStatus } from './chat-tasks.js';
 
 // Webhook deliveries of /chat scheduled tasks: the run's answer POSTed as
@@ -143,10 +143,11 @@ export async function deliverWebhook(
       if (!retryable(status)) break;
     } catch (err) {
       // An address that is not public will not become public: no retry.
-      if (err instanceof UrlReadError) return { ok: false, error: err.message.replace('el sitio', 'el servidor del webhook') };
-      error = signal.aborted
-        ? 'El webhook no respondió a tiempo.'
-        : 'No se pudo conectar con el webhook.';
+      if (err instanceof NotPublicError) return { ok: false, error: 'El webhook debe ser una dirección pública.' };
+      // A DNS failure may pass: retried like a refused connection.
+      if (signal.aborted) error = 'El webhook no respondió a tiempo.';
+      else if (err instanceof UrlReadError) error = err.message.replace('el sitio', 'el servidor del webhook');
+      else error = 'No se pudo conectar con el webhook.';
     }
   }
   return { ok: false, error };

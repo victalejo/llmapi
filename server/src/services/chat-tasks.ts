@@ -7,13 +7,18 @@ import { nextRunAfter, normalizeSchedule, parseSchedule, type TaskSchedule } fro
 // schedule, in a new conversation of the owner's key, optionally POSTed to a
 // webhook (services/chat-task-runner.ts runs them). Owned by a key like
 // conversations (owner_key_id: client_profiles.id, or 0 for the unified key);
-// every function that takes an owner scopes by it.
+// every function that takes an owner scopes by it. A task also remembers the
+// hash of the key that saved it (keyHash: hashClientProfileKey of the
+// caller's token), and only runs while the owner's key is still that one.
 
 export const MAX_TASKS_PER_KEY = 20;
 export const MAX_TASK_NAME_LENGTH = 120;
 export const MAX_TASK_PROMPT_LENGTH = 8000;
 export const MAX_WEBHOOK_URL_LENGTH = 2000;
 const MAX_ERROR_LENGTH = 500;
+/** Conversations a task keeps: a run beyond this deletes the oldest of its own. */
+export const KEEP_RUNS_PER_TASK = 20;
+export const INTERRUPTED_MESSAGE = 'La ejecución se interrumpió antes de terminar.';
 
 export type RunStatus = 'ok' | 'failed';
 
@@ -71,6 +76,7 @@ interface TaskRow {
   schedule_json: string;
   timezone: string;
   enabled: number;
+  key_hash: string;
   webhook_url: string | null;
   webhook_secret_enc: string | null;
   webhook_secret_iv: string | null;
@@ -164,7 +170,7 @@ export function countTasks(owner: number): number {
   return (getDb().prepare('SELECT COUNT(*) AS n FROM chat_tasks WHERE owner_key_id = ?').get(owner) as { n: number }).n;
 }
 
-export function createTask(owner: number, input: TaskInput, now = Date.now()): ChatTask {
+export function createTask(owner: number, input: TaskInput, keyHash: string, now = Date.now()): ChatTask {
   const schedule = normalizeSchedule(input.schedule);
   const enabled = input.enabled ?? true;
   const next = scheduleNext(schedule, input.timezone, enabled, now);
@@ -172,20 +178,21 @@ export function createTask(owner: number, input: TaskInput, now = Date.now()): C
   const secret = webhookUrl ? newSecret() : null;
   const result = getDb().prepare(`
     INSERT INTO chat_tasks (
-      owner_key_id, name, prompt, model, schedule_json, timezone, enabled,
+      owner_key_id, name, prompt, model, schedule_json, timezone, enabled, key_hash,
       webhook_url, webhook_secret_enc, webhook_secret_iv, webhook_secret_tag,
       next_run_at_ms, created_at_ms, updated_at_ms
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     owner, cleanName(input.name), clean(input.prompt, MAX_TASK_PROMPT_LENGTH), cleanModel(input.model),
-    JSON.stringify(schedule), input.timezone, enabled ? 1 : 0,
+    JSON.stringify(schedule), input.timezone, enabled ? 1 : 0, keyHash,
     webhookUrl, secret?.encrypted ?? null, secret?.iv ?? null, secret?.authTag ?? null,
     next, now, now,
   );
   return getTask(owner, Number(result.lastInsertRowid))!;
 }
 
-export function updateTask(owner: number, id: number, patch: TaskPatch, now = Date.now()): ChatTask | null {
+/** Saves an edit; the task then runs with the key that made it (keyHash). */
+export function updateTask(owner: number, id: number, patch: TaskPatch, keyHash: string, now = Date.now()): ChatTask | null {
   const row = ownedRow(owner, id);
   if (!row) return null;
   const current = toTask(row);
@@ -206,7 +213,7 @@ export function updateTask(owner: number, id: number, patch: TaskPatch, now = Da
 
   getDb().prepare(`
     UPDATE chat_tasks SET
-      name = ?, prompt = ?, model = ?, schedule_json = ?, timezone = ?, enabled = ?,
+      name = ?, prompt = ?, model = ?, schedule_json = ?, timezone = ?, enabled = ?, key_hash = ?,
       webhook_url = ?, webhook_secret_enc = ?, webhook_secret_iv = ?, webhook_secret_tag = ?,
       last_webhook_status = CASE WHEN ? THEN NULL ELSE last_webhook_status END,
       last_webhook_error = CASE WHEN ? THEN NULL ELSE last_webhook_error END,
@@ -216,7 +223,7 @@ export function updateTask(owner: number, id: number, patch: TaskPatch, now = Da
     patch.name === undefined ? current.name : cleanName(patch.name),
     patch.prompt === undefined ? current.prompt : clean(patch.prompt, MAX_TASK_PROMPT_LENGTH),
     patch.model === undefined ? current.model : cleanModel(patch.model),
-    JSON.stringify(schedule), timezone, enabled ? 1 : 0,
+    JSON.stringify(schedule), timezone, enabled ? 1 : 0, keyHash,
     webhookUrl, secret.encrypted, secret.iv, secret.authTag,
     urlChanged ? 1 : 0, urlChanged ? 1 : 0,
     next, now, id, owner,
@@ -235,27 +242,53 @@ export function deleteTasksOf(owner: number): number {
 
 // ── For the runner (services/chat-task-runner.ts) ────────────────────────────
 
-/** Ids of the enabled tasks whose time has come, the most overdue first. */
-export function dueTaskIds(now: number, limit: number): number[] {
-  const rows = getDb().prepare(`
-    SELECT id FROM chat_tasks
+/** The enabled tasks whose time has come, the most overdue first. */
+export function dueTasks(now: number, limit: number): Array<{ id: number; owner: number }> {
+  return getDb().prepare(`
+    SELECT id, owner_key_id AS owner FROM chat_tasks
     WHERE enabled = 1 AND next_run_at_ms IS NOT NULL AND next_run_at_ms <= ?
     ORDER BY next_run_at_ms LIMIT ?
-  `).all(now, limit) as Array<{ id: number }>;
-  return rows.map(r => r.id);
+  `).all(now, limit) as Array<{ id: number; owner: number }>;
+}
+
+export interface TaskForRun {
+  owner: number;
+  task: ChatTask;
+  /** Hash of the key that saved the task. */
+  keyHash: string;
 }
 
 /** A task by id alone, with its owner: the runner acts for that key. */
-export function taskForRun(id: number): { owner: number; task: ChatTask } | null {
+export function taskForRun(id: number): TaskForRun | null {
   const row = rowOf(id);
-  return row ? { owner: row.owner_key_id, task: toTask(row) } : null;
+  return row ? { owner: row.owner_key_id, task: toTask(row), keyHash: row.key_hash } : null;
+}
+
+/** Switches a task off (its key can no longer run it). */
+export function disableTask(id: number): void {
+  getDb().prepare('UPDATE chat_tasks SET enabled = 0, next_run_at_ms = NULL WHERE id = ?').run(id);
+}
+
+/** Records the conversation a run created, so the task can keep only its latest ones. */
+export function linkRun(taskId: number, conversationId: number): void {
+  getDb().prepare('INSERT OR IGNORE INTO chat_task_runs (task_id, conversation_id) VALUES (?, ?)').run(taskId, conversationId);
+}
+
+/** The task's run conversations beyond the newest `keep`, oldest last. */
+export function runsBeyond(taskId: number, keep: number): number[] {
+  const rows = getDb().prepare(`
+    SELECT conversation_id FROM chat_task_runs WHERE task_id = ?
+    ORDER BY conversation_id DESC LIMIT -1 OFFSET ?
+  `).all(taskId, keep) as Array<{ conversation_id: number }>;
+  return rows.map(r => r.conversation_id);
 }
 
 /**
  * Marks a run as started. A scheduled run moves the task to its next time
  * from `now` (runs missed while the server was down collapse into this one);
  * a one-off is then done and switches off. A run asked by hand keeps the
- * schedule as it is.
+ * schedule as it is. Until recordRun says otherwise the run counts as
+ * interrupted: a restart mid-run leaves it so.
  */
 export function startRun(id: number, now: number, scheduled: boolean): void {
   const row = rowOf(id);
@@ -267,8 +300,11 @@ export function startRun(id: number, now: number, scheduled: boolean): void {
     next = schedule && schedule.kind === 'weekly' ? nextRunAfter(schedule, row.timezone, now) : null;
     if (next === null) enabled = false;
   }
-  getDb().prepare('UPDATE chat_tasks SET last_run_at_ms = ?, next_run_at_ms = ?, enabled = ? WHERE id = ?')
-    .run(now, next, enabled ? 1 : 0, id);
+  getDb().prepare(`
+    UPDATE chat_tasks SET last_run_at_ms = ?, next_run_at_ms = ?, enabled = ?,
+      last_status = 'failed', last_error = ?, last_conversation_id = NULL
+    WHERE id = ?
+  `).run(now, next, enabled ? 1 : 0, INTERRUPTED_MESSAGE, id);
 }
 
 export function recordRun(id: number, run: { status: RunStatus; error: string | null; conversationId: number | null }): void {

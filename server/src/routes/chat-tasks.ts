@@ -16,7 +16,8 @@ import {
 } from '../services/chat-tasks.js';
 import { isTaskRunning, launchTask } from '../services/chat-task-runner.js';
 import { buildPayload, deliverWebhook, webhookUrlProblem } from '../services/chat-webhook.js';
-import { isValidDate, isValidTimeZone, TIME_PATTERN } from '../services/chat-schedule.js';
+import { canonicalTimeZone, isValidDate, isValidTimeZone, TIME_PATTERN } from '../services/chat-schedule.js';
+import { hashClientProfileKey } from '../lib/system-prompt.js';
 import { MAX_MODEL_LENGTH } from '../services/chat-store.js';
 import { badRequest, callerOf, conflict, idParam, modelAllowed, notFound } from './chat-http.js';
 
@@ -33,6 +34,8 @@ import { badRequest, callerOf, conflict, idParam, modelAllowed, notFound } from 
 // schedule: { kind: 'once', date: 'YYYY-MM-DD', time: 'HH:MM' } or
 // { kind: 'weekly', days: [0-6] (0 = Sunday), time: 'HH:MM' }, read in
 // `timezone` (IANA). A task carries `running` while a run is in flight.
+// Saving a task (POST or PATCH) binds it to the caller's key: it runs only
+// while the owner's key is still that one.
 
 export const chatTasksRouter = Router();
 
@@ -56,7 +59,8 @@ const taskSchema = z.object({
   prompt: z.string().max(MAX_TASK_PROMPT_LENGTH).refine(nonBlank, 'prompt is empty'),
   model: z.string().max(MAX_MODEL_LENGTH).nullable().optional(),
   schedule: scheduleSchema,
-  timezone: z.string().refine(isValidTimeZone, 'invalid time zone'),
+  // Stored canonical ("america/bogota" → "America/Bogota").
+  timezone: z.string().refine(isValidTimeZone, 'invalid time zone').transform(tz => canonicalTimeZone(tz)!),
   webhookUrl: z.string().max(MAX_WEBHOOK_URL_LENGTH).nullable().optional(),
   enabled: z.boolean().optional(),
 }).strict();
@@ -66,6 +70,9 @@ const patchSchema = taskSchema.partial().extend({ rotateSecret: z.boolean().opti
 const issues = (error: z.ZodError): string => error.issues.map(i => `${i.path.join('.') || 'body'}: ${i.message}`).join(', ');
 
 const withRunning = (task: ChatTask) => ({ ...task, running: isTaskRunning(task.id) });
+
+/** The caller's key, as the task stores it: saving binds the task to this key. */
+const keyHashOf = (res: Response): string => hashClientProfileKey(callerOf(res).token);
 
 function loadTask(req: Request, res: Response): ChatTask | null {
   const id = idParam(req);
@@ -101,7 +108,7 @@ chatTasksRouter.post('/', (req: Request, res: Response) => {
     return conflict(res, `Límite de ${MAX_TASKS_PER_KEY} tareas alcanzado: borra alguna para crear otra.`);
   }
   try {
-    res.status(201).json(withRunning(createTask(owner, parsed.data)));
+    res.status(201).json(withRunning(createTask(owner, parsed.data, keyHashOf(res))));
   } catch (err) {
     if (err instanceof TaskInputError) return badRequest(res, err.message);
     throw err;
@@ -120,7 +127,7 @@ chatTasksRouter.patch('/:id', (req: Request, res: Response) => {
   const task = loadTask(req, res);
   if (!task) return;
   try {
-    const updated = updateTask(callerOf(res).owner, task.id, parsed.data);
+    const updated = updateTask(callerOf(res).owner, task.id, parsed.data, keyHashOf(res));
     if (!updated) return notFound(res, 'Task');
     res.json(withRunning(updated));
   } catch (err) {
@@ -138,8 +145,9 @@ chatTasksRouter.delete('/:id', (req: Request, res: Response) => {
 chatTasksRouter.post('/:id/run', (req: Request, res: Response) => {
   const task = loadTask(req, res);
   if (!task) return;
-  const started = launchTask(task.id, req.socket.localPort ?? 0);
+  const started = launchTask(task.id, callerOf(res).owner, req.socket.localPort ?? 0);
   if (started === 'running') return conflict(res, 'Esta tarea ya se está ejecutando.');
+  if (started === 'owner-busy') return conflict(res, 'Ya tienes otra tarea en curso: espera a que termine.');
   if (started === 'busy') return conflict(res, 'Hay otras tareas en curso: inténtalo en un minuto.');
   res.status(202).json(withRunning(task));
 });

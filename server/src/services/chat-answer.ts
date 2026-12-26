@@ -66,6 +66,8 @@ export function releaseTurn(conversationId: number): void {
   activeTurns.delete(conversationId);
 }
 
+export const isTurnActive = (conversationId: number): boolean => activeTurns.has(conversationId);
+
 /** What a turn left in the conversation: the answer, or why there is none. */
 export interface StoredTurn {
   message: StoredMessage | null;

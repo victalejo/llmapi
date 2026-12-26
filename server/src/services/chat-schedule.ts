@@ -19,15 +19,17 @@ export const MAX_TIMEZONE_LENGTH = 64;
 
 const DAY_MS = 86_400_000;
 
-export function isValidTimeZone(tz: string): boolean {
-  if (!tz || tz.length > MAX_TIMEZONE_LENGTH) return false;
+/** The zone's canonical name ("america/bogota" → "America/Bogota"), or null when it is not one. */
+export function canonicalTimeZone(tz: string): string | null {
+  if (!tz || tz.length > MAX_TIMEZONE_LENGTH) return null;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
-    return true;
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return null;
   }
 }
+
+export const isValidTimeZone = (tz: string): boolean => canonicalTimeZone(tz) !== null;
 
 /** A real calendar date (rejects 2026-02-30). */
 export function isValidDate(date: string): boolean {
@@ -37,11 +39,14 @@ export function isValidDate(date: string): boolean {
   return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
 }
 
+// Zones are stored canonical, so this stays small; the cap is a backstop.
 const formatters = new Map<string, Intl.DateTimeFormat>();
+const MAX_FORMATTERS = 100;
 
 function formatterFor(tz: string): Intl.DateTimeFormat {
   let f = formatters.get(tz);
   if (!f) {
+    if (formatters.size >= MAX_FORMATTERS) formatters.clear();
     f = new Intl.DateTimeFormat('en-US', {
       timeZone: tz,
       hourCycle: 'h23',

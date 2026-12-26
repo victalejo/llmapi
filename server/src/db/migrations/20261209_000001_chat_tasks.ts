@@ -12,8 +12,14 @@
 // time }, read in the task's IANA time zone; next_run_at_ms is when it runs
 // next (NULL once it has nothing left to run). The webhook secret is stored
 // encrypted like the client keys (lib/crypto.ts), so a key rotation
-// re-encrypts it (scripts/rotate-encryption-key.ts). Deleting a client key
-// deletes its tasks in code (services/chat-tasks.ts, deleteTasksOf).
+// re-encrypts it (scripts/rotate-encryption-key.ts). key_hash is the hash
+// of the key that last saved the task: once the owner's key changes (a
+// leaked key regenerated), the task stops until the new key saves it again.
+// Deleting a client key deletes its tasks in code (services/chat-tasks.ts,
+// deleteTasksOf).
+//
+// chat_task_runs links a task to the conversations its runs created, so a
+// task keeps only its latest ones. Deleting a task keeps its conversations.
 
 import type { Db } from '../types.js';
 
@@ -28,6 +34,7 @@ export function up(db: Db): void {
       schedule_json TEXT NOT NULL,
       timezone TEXT NOT NULL,
       enabled INTEGER NOT NULL DEFAULT 1,
+      key_hash TEXT NOT NULL,
       webhook_url TEXT,
       webhook_secret_enc TEXT,
       webhook_secret_iv TEXT,
@@ -44,11 +51,20 @@ export function up(db: Db): void {
     );
     CREATE INDEX IF NOT EXISTS idx_chat_tasks_owner ON chat_tasks(owner_key_id, id);
     CREATE INDEX IF NOT EXISTS idx_chat_tasks_due ON chat_tasks(enabled, next_run_at_ms);
+
+    CREATE TABLE IF NOT EXISTS chat_task_runs (
+      task_id INTEGER NOT NULL REFERENCES chat_tasks(id) ON DELETE CASCADE,
+      conversation_id INTEGER NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+      PRIMARY KEY (task_id, conversation_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_task_runs_conversation ON chat_task_runs(conversation_id);
   `);
 }
 
 export function down(db: Db): void {
   db.exec(`
+    DROP INDEX IF EXISTS idx_chat_task_runs_conversation;
+    DROP TABLE IF EXISTS chat_task_runs;
     DROP INDEX IF EXISTS idx_chat_tasks_due;
     DROP INDEX IF EXISTS idx_chat_tasks_owner;
     DROP TABLE IF EXISTS chat_tasks;

@@ -12,7 +12,8 @@ import { resetProviderNameCache } from '../../lib/provider-name-redaction.js';
 import { clearAllCooldowns } from '../../services/ratelimit.js';
 import { resetModelFailureWindows } from '../../lib/fallback-loop.js';
 import { runDueTasks, settleRuns } from '../../services/chat-task-runner.js';
-import { MAX_TASKS_PER_KEY } from '../../services/chat-tasks.js';
+import { INTERRUPTED_MESSAGE, KEEP_RUNS_PER_TASK, linkRun, MAX_TASKS_PER_KEY, startRun } from '../../services/chat-tasks.js';
+import { createConversation } from '../../services/chat-store.js';
 import type { WebhookPayload } from '../../services/chat-webhook.js';
 
 // Scheduled tasks of the /chat app (/chat/api/tasks) and their runs: the
@@ -38,6 +39,8 @@ let port: number;
 let origFetch: typeof fetch;
 let upstreamBodies: Array<Record<string, unknown>> = [];
 let upstreamFails = false;
+/** While set, the upstream answers only once it resolves. */
+let upstreamGate: Promise<void> | null = null;
 
 function sse(chunks: string[]): Response {
   const frame = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({
@@ -79,6 +82,7 @@ beforeEach(() => {
   resetModelFailureWindows();
   upstreamBodies = [];
   upstreamFails = false;
+  upstreamGate = null;
   deliveries.length = 0;
   getDb().prepare('DELETE FROM chat_tasks').run();
   getDb().prepare('DELETE FROM client_profiles').run();
@@ -87,6 +91,7 @@ beforeEach(() => {
     if (String(input).startsWith(baseUrl)) return origFetch(input, init);
     const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
     upstreamBodies.push(body);
+    if (upstreamGate) await upstreamGate;
     if (upstreamFails) {
       return new Response(JSON.stringify({ error: { message: 'Groq: model llama-3.3-70b-versatile is overloaded' } }), {
         status: 400, headers: { 'content-type': 'application/json' },
@@ -144,9 +149,9 @@ describe('chat api: scheduled tasks', () => {
     const alice = createClientKey().key;
     const bob = createClientKey().key;
 
-    const created = await call('POST', '/chat/api/tasks', alice, newTask());
+    const created = await call('POST', '/chat/api/tasks', alice, newTask({ timezone: 'america/bogota' }));
     expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ name: 'Noticias', enabled: true, running: false, webhookUrl: null, webhookSecret: null });
+    expect(created.body).toMatchObject({ name: 'Noticias', timezone: 'America/Bogota', enabled: true, running: false, webhookUrl: null, webhookSecret: null });
     expect(created.body.nextRunAt).toBeGreaterThan(Date.now());
     const id = created.body.id;
 
@@ -183,8 +188,8 @@ describe('chat api: scheduled tasks', () => {
   it('caps the tasks of a key', async () => {
     const { key, id } = createClientKey();
     const insert = getDb().prepare(`
-      INSERT INTO chat_tasks (owner_key_id, name, prompt, schedule_json, timezone, enabled, created_at_ms, updated_at_ms)
-      VALUES (?, 'x', 'y', '{"kind":"weekly","days":[1],"time":"07:00"}', 'UTC', 0, 1, 1)
+      INSERT INTO chat_tasks (owner_key_id, name, prompt, schedule_json, timezone, enabled, key_hash, created_at_ms, updated_at_ms)
+      VALUES (?, 'x', 'y', '{"kind":"weekly","days":[1],"time":"07:00"}', 'UTC', 0, 'h', 1, 1)
     `);
     for (let i = 0; i < MAX_TASKS_PER_KEY; i++) insert.run(id);
     expect((await call('POST', '/chat/api/tasks', key, newTask())).status).toBe(409);
@@ -252,6 +257,10 @@ describe('chat api: scheduled tasks', () => {
     makeDue(repeating.id);
     makeDue(once.id);
 
+    // One run at a time per key: the second waits for the next tick.
+    runDueTasks(Date.now(), port);
+    await settleRuns();
+    expect((await call('GET', '/chat/api/conversations', key)).body.conversations).toHaveLength(1);
     runDueTasks(Date.now(), port);
     await settleRuns();
 
@@ -292,10 +301,82 @@ describe('chat api: scheduled tasks', () => {
     runDueTasks(Date.now(), port);
     await settleRuns();
 
-    const row = getDb().prepare('SELECT last_status, last_error, last_conversation_id FROM chat_tasks WHERE id = ?').get(task.id) as Record<string, unknown>;
-    expect(row).toMatchObject({ last_status: 'failed', last_conversation_id: null });
+    const row = getDb().prepare('SELECT enabled, last_status, last_error, last_conversation_id FROM chat_tasks WHERE id = ?').get(task.id) as Record<string, unknown>;
+    expect(row).toMatchObject({ enabled: 0, last_status: 'failed', last_conversation_id: null });
     expect(String(row.last_error)).toMatch(/llave/);
     expect(getDb().prepare('SELECT COUNT(*) AS n FROM chat_conversations').get()).toEqual({ n: 0 });
+  });
+
+  it('stops a task once its key was regenerated, until the new key saves it', async () => {
+    const { key, id } = createClientKey();
+    const task = (await call('POST', '/chat/api/tasks', key, newTask({ webhookUrl: 'https://hooks.example.com/in' }))).body;
+    const regenerated = mintClientProfileKey();
+    const { encrypted, iv, authTag } = encrypt(regenerated);
+    getDb().prepare('UPDATE client_profiles SET token_hash = ?, encrypted_key = ?, iv = ?, auth_tag = ? WHERE id = ?')
+      .run(hashClientProfileKey(regenerated), encrypted, iv, authTag, id);
+    makeDue(task.id);
+    runDueTasks(Date.now(), port);
+    await settleRuns();
+
+    const stopped = (await call('GET', `/chat/api/tasks/${task.id}`, regenerated)).body;
+    expect(stopped).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: 'failed' });
+    expect(stopped.lastError).toMatch(/llave de acceso cambió/);
+    expect(deliveries).toHaveLength(0);
+    expect(upstreamBodies).toHaveLength(0);
+
+    await call('PATCH', `/chat/api/tasks/${task.id}`, regenerated, { enabled: true });
+    await call('POST', `/chat/api/tasks/${task.id}/run`, regenerated);
+    await settleRuns();
+    expect((await call('GET', `/chat/api/tasks/${task.id}`, regenerated)).body.lastStatus).toBe('ok');
+    expect(deliveries).toHaveLength(1);
+  });
+
+  it('runs one task of a key at a time', async () => {
+    const { key } = createClientKey();
+    const first = (await call('POST', '/chat/api/tasks', key, newTask())).body;
+    const second = (await call('POST', '/chat/api/tasks', key, newTask({ name: 'Otra' }))).body;
+    let open!: () => void;
+    upstreamGate = new Promise(resolve => { open = resolve; });
+    expect((await call('POST', `/chat/api/tasks/${first.id}/run`, key)).status).toBe(202);
+    expect((await call('POST', `/chat/api/tasks/${first.id}/run`, key)).status).toBe(409);
+    const refused = await call('POST', `/chat/api/tasks/${second.id}/run`, key);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toMatch(/otra tarea en curso/);
+    // Another key is not held up.
+    const other = createClientKey().key;
+    const theirs = (await call('POST', '/chat/api/tasks', other, newTask())).body;
+    expect((await call('POST', `/chat/api/tasks/${theirs.id}/run`, other)).status).toBe(202);
+    open();
+    await settleRuns();
+  });
+
+  it('counts a run as interrupted until it finishes', async () => {
+    const { key } = createClientKey();
+    const task = (await call('POST', '/chat/api/tasks', key, newTask())).body;
+    startRun(task.id, Date.now(), false);
+    expect((await call('GET', `/chat/api/tasks/${task.id}`, key)).body).toMatchObject({
+      lastStatus: 'failed', lastError: INTERRUPTED_MESSAGE, lastConversationId: null,
+    });
+  });
+
+  it('keeps the latest conversations of a task', async () => {
+    const { key, id } = createClientKey();
+    const task = (await call('POST', '/chat/api/tasks', key, newTask())).body;
+    const old: number[] = [];
+    for (let i = 0; i < KEEP_RUNS_PER_TASK; i++) {
+      const conv = createConversation(id, { title: `Noticias ${i}` });
+      linkRun(task.id, conv.id);
+      old.push(conv.id);
+    }
+    const mine = createConversation(id, { title: 'Mía' });
+    await call('POST', `/chat/api/tasks/${task.id}/run`, key);
+    await settleRuns();
+
+    const ids = ((await call('GET', '/chat/api/conversations', key)).body.conversations as Array<{ id: number }>).map(c => c.id);
+    expect(ids).toHaveLength(KEEP_RUNS_PER_TASK + 1);
+    expect(ids).not.toContain(old[0]);
+    expect(ids).toContain(old[1]);
+    expect(ids).toContain(mine.id);
   });
 
   it('forgets the last result when its conversation is deleted', async () => {

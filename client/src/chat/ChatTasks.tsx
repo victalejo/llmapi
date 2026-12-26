@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
-import { ChatApiError, chatApi, type ChatModel, type ChatTask, type TaskInput, type WebhookTest } from './chat-api'
+import { ChatApiError, chatApi, type ChatModel, type ChatTask, type TaskInput, type TaskSchedule, type WebhookTest } from './chat-api'
 import { S } from './chat-strings'
 import {
   browserTimeZone,
@@ -41,7 +41,17 @@ const labelClass = 'mb-1 block text-xs font-medium text-muted-foreground'
 const selectClass = 'h-8 w-full rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
 
 /** A one-off that already ran (as opposed to one paused by hand). */
-const isFinished = (task: ChatTask) => task.schedule.kind === 'once' && !task.enabled && task.lastRunAt !== null
+const isFinished = (task: ChatTask) => task.schedule.kind === 'once' && !task.enabled && task.lastRunAt !== null && task.nextRunAt === null
+
+const sameSchedule = (a: TaskSchedule, b: TaskSchedule) => JSON.stringify(a) === JSON.stringify(b)
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
@@ -94,15 +104,16 @@ function TaskForm({ task, models, saving, onSave, onCancel, onRotate, onTest }: 
       onSubmit={e => {
         e.preventDefault()
         if (!ready) return
+        const schedule = scheduleFrom(frequency, time, date, days)
         onSave({
           name: name.trim(),
           prompt: prompt.trim(),
           model,
-          schedule: scheduleFrom(frequency, time, date, days),
+          schedule,
           timezone: timezone.trim(),
           webhookUrl: webhookUrl.trim() || null,
-          // Saving a one-off that already ran schedules it again.
-          enabled: task ? task.enabled || isFinished(task) : true,
+          // An edit keeps the switch, except a one-off given a new time, which runs then.
+          enabled: !task || task.enabled || (schedule.kind === 'once' && (!sameSchedule(schedule, task.schedule) || timezone.trim() !== task.timezone)),
         })
       }}
     >
@@ -242,6 +253,7 @@ function TaskRow({ task, onToggle, onRun, onEdit, onDelete, onOpen }: RowProps) 
       <p className="text-xs text-muted-foreground">
         {describeSchedule(task.schedule)}
         {state && <> · <span className={cn(task.running && 'text-foreground')}>{state}</span></>}
+        {task.webhookUrl && <> · {S.webhookTo(hostOf(task.webhookUrl))}</>}
       </p>
       {task.lastRunAt !== null && !task.running && (
         <p className={cn('text-xs', task.lastStatus === 'failed' ? 'text-destructive' : 'text-muted-foreground')}>
@@ -324,9 +336,9 @@ export function ChatTasks({ apiKey, models, open, onClose, onUnauthorized, onRun
   const anyRunning = tasks?.some(t => t.running) ?? false
   useEffect(() => {
     if (!open || !anyRunning) return
-    const timer = setTimeout(() => void load(), POLL_MS)
-    return () => clearTimeout(timer)
-  }, [anyRunning, load, open, tasks])
+    const timer = setInterval(() => void load(), POLL_MS)
+    return () => clearInterval(timer)
+  }, [anyRunning, load, open])
 
   const replace = (task: ChatTask) => {
     setTasks(list => (list?.some(t => t.id === task.id) ? list.map(t => (t.id === task.id ? task : t)) : [...(list ?? []), task]))
@@ -402,7 +414,7 @@ export function ChatTasks({ apiKey, models, open, onClose, onUnauthorized, onRun
         {error && <p role="alert" className="mb-2 text-sm text-destructive">{error}</p>}
         {editing ? (
           <TaskForm
-            key={editing === 'new' ? 'new' : `${editing.id}:${editing.webhookSecret ?? ''}`}
+            key={editing === 'new' ? 'new' : editing.id}
             task={editing === 'new' ? null : editing}
             models={models}
             saving={saving}

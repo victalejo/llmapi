@@ -106,7 +106,21 @@ describe('chat webhook', () => {
       lookup: async () => [{ address: '127.0.0.1', family: 4 }],
       sleep: async () => {},
     });
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({ ok: false, error: 'El webhook debe ser una dirección pública.' });
     expect(received).toHaveLength(0);
+  });
+
+  it('retries a DNS lookup that failed', async () => {
+    const { url, received } = await receiver([200]);
+    let lookups = 0;
+    const result = await deliverWebhook(url, 's', payload(), {
+      ...toLocal,
+      lookup: async () => {
+        if (lookups++ === 0) throw Object.assign(new Error('getaddrinfo EAI_AGAIN'), { code: 'EAI_AGAIN' });
+        return [{ address: '127.0.0.1', family: 4 }];
+      },
+    });
+    expect(result).toEqual({ ok: true, status: 200 });
+    expect(received).toHaveLength(1);
   });
 });
