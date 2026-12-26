@@ -179,12 +179,18 @@ export function brandStreamErrorEvent(event: unknown): unknown {
   const record = event as Record<string, unknown>;
   if (typeof record.error === 'string') return { ...record, error: GENERIC_ERROR_MESSAGES.failed };
   if (record.error && typeof record.error === 'object' && !Array.isArray(record.error)) return brandErrorBody(record, 502);
-  if (record.type === 'error' && typeof record.message === 'string') return { ...record, message: GENERIC_ERROR_MESSAGES.failed };
+  if (record.type === 'error' && typeof record.message === 'string') {
+    const kept = Object.fromEntries(Object.entries(record).filter(([key]) => ['type', 'code', 'param', 'sequence_number'].includes(key)));
+    return { ...kept, message: GENERIC_ERROR_MESSAGES.failed };
+  }
   const response = record.response;
   if (response && typeof response === 'object' && !Array.isArray(response)) {
     const failed = (response as Record<string, unknown>).error;
     if (failed && typeof failed === 'object' && !Array.isArray(failed)) {
-      return { ...record, response: { ...response, error: { ...failed, message: GENERIC_ERROR_MESSAGES.failed } } };
+      // Same field allowlist as a top-level error: an exhaustion error carries
+      // routing internals (paused keys, retry times, causes) beside its message.
+      const branded = brandErrorBody({ error: failed }, 502) as { error: unknown };
+      return { ...record, response: { ...response, error: branded.error } };
     }
   }
   return event;

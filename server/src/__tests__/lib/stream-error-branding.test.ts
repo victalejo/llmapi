@@ -20,7 +20,23 @@ describe('brandStreamErrorEvent', () => {
     // Responses: response.failed and the bare error event
     expect(brandStreamErrorEvent({ type: 'response.failed', response: { id: 'r1', status: 'failed', error: { message: LEAK, type: 'stream_error' } } }))
       .toEqual({ type: 'response.failed', response: { id: 'r1', status: 'failed', error: { message: FAILED, type: 'stream_error' } } });
-    expect(brandStreamErrorEvent({ type: 'error', code: 'x', message: LEAK })).toEqual({ type: 'error', code: 'x', message: FAILED });
+    expect(brandStreamErrorEvent({ type: 'error', code: 'x', message: LEAK, sequence_number: 4, cause_detail: 'groq key 7' }))
+      .toEqual({ type: 'error', code: 'x', message: FAILED, sequence_number: 4 });
+  });
+
+  it('keeps only the public fields of a failed response error', () => {
+    const event = {
+      type: 'response.failed',
+      response: {
+        id: 'r1',
+        status: 'failed',
+        error: { code: 'all_providers_exhausted', type: 'rate_limit_error', message: LEAK, pausedKeyCount: 3, retryAtMs: 1798321004000, cause: 'cooldown', cause_detail: 'groq key 7 cooling down' },
+      },
+    };
+    expect(brandStreamErrorEvent(event)).toEqual({
+      type: 'response.failed',
+      response: { id: 'r1', status: 'failed', error: { code: 'all_providers_exhausted', type: 'rate_limit_error', message: FAILED } },
+    });
   });
 
   it('returns any other event as the same object', () => {
