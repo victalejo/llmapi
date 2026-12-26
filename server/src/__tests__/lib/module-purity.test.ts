@@ -31,6 +31,8 @@ const LIB = path.resolve(here, '../../lib');
 // is a module being declared not-pure, which is a decision worth making out
 // loud in a diff.
 const PURE_MODULES = [
+  // Trims the answer's leading blank lines for every route; type imports only.
+  'answer-start.ts',
   'block-cause.ts',
   // The /chat page CSP for Pyodide; express types only.
   'chat-csp.ts',

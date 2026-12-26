@@ -38,6 +38,7 @@ import { checkMonthlyBudget, reserveMonthlyBudget } from './key-budget.js';
 import { cloudflareNeuronsAvailable } from './cloudflare-neurons.js';
 import { applyModelWeightOverride, getModelWeightOverrides } from './model-weight-overrides.js';
 import { modelsWithOverriddenField, retiredUpstreamSwitchedOffSql } from './model-state.js';
+import { withCleanAnswerStart } from '../lib/answer-start.js';
 import { parseBudget } from '../lib/budget.js';
 import { platformDropsResponseFormat } from '../lib/sampling-params.js';
 import { minContextWindowFloor, passesContextWindowFloor } from '../lib/min-context-window.js';
@@ -1965,7 +1966,8 @@ function selectKeyForModel(
     const leaseId = acquireLease(entry.platform, entry.model_id, key.id, estimatedTokens);
 
     return {
-      provider: resolvedProvider,
+      // Every route gets the answer without leading blank lines (lib/answer-start.ts).
+      provider: withCleanAnswerStart(resolvedProvider),
       modelId: entry.model_id,
       modelDbId: entry.model_db_id,
       apiKey: decryptedKey,
