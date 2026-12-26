@@ -187,7 +187,7 @@
     "updateNowFailed": "El actualizador no aceptó la solicitud. Comprueba que el contenedor watchtower está en marcha.",
     "updateNowTimeout": "{brand} no se ha reiniciado tras 5 minutos. Revisa los registros del contenedor watchtower.",
     "injectSystemDate": "Fecha del sistema en el prompt",
-    "injectSystemDateHelp": "Añade la fecha UTC actual (YYYY-MM-DD) al inicio del prompt del sistema para que los modelos consulten la búsqueda web con información reciente. Se omite si el cliente ya incluye una fecha.",
+    "injectSystemDateHelp": "Añade la fecha UTC actual (YYYY-MM-DD) al inicio del prompt del sistema para que los modelos consulten la búsqueda web con información reciente. Se omite si el cliente ya incluye una fecha. Se recomienda «Desactivado» o «Búsqueda web» para conservar la caché de prompts.",
     "injectSystemDateOff": "Desactivado",
     "injectSystemDateWebSearch": "Búsqueda web",
     "injectSystemDateAlways": "Siempre",
