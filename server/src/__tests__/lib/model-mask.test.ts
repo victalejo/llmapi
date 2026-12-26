@@ -78,6 +78,15 @@ describe('maskModelInText', () => {
       + 'data: {"id":"c","model":"v1","choices":[{"index":0,"delta":{"content":"hi"}}]}\n\n');
   });
 
+  it('drops the fusion route from Responses metadata, in a stream event too', () => {
+    const event = 'event: response.completed\ndata: {"type":"response.completed","sequence_number":9,"response":{"id":"r","model":"fusion",'
+      + '"metadata":{"fusion":"true","fusion_panel":"groq/llama-3.3-70b,google/gemini","fusion_judge":"cerebras/qwen","fusion_synthesized":"true"}}}\n\n';
+    expect(maskModelInText(event, 'v1')).toBe('event: response.completed\ndata: {"type":"response.completed","sequence_number":9,"response":{"id":"r","model":"v1",'
+      + '"metadata":{"fusion":"true","fusion_synthesized":"true"}}}\n\n');
+    expect(maskModelInValue({ model: 'fusion', metadata: { fusion: 'true', fusion_panel: 'groq/llama', fusion_judge: 'none' } }, 'v1'))
+      .toEqual({ model: 'v1', metadata: { fusion: 'true' } });
+  });
+
   it('leaves text with no top-level provider byte for byte', () => {
     const text = 'data: {"choices":[{"delta":{"content":"the \\"provider\\" key"}}],"usage":{"provider":"x"}}\n\n';
     expect(maskModelInText(text, 'v1')).toBe(text);
