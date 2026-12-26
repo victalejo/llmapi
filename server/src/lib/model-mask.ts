@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { getSetting, setSetting } from '../db/index.js';
 import { validateSession } from '../services/auth.js';
-import { brandErrorBody, redactProviderNames, redactProviderNamesInValue } from './provider-name-redaction.js';
+import { brandErrorBody, brandStreamErrors, redactProviderNames, redactProviderNamesInValue } from './provider-name-redaction.js';
 
 // Public model name. When set, inference responses stop revealing which
 // upstream model and provider answered: every `model` / `modelVersion` field
@@ -130,12 +130,14 @@ export function modelMaskMiddleware(req: Request, res: Response, next: NextFunct
     return json(res.statusCode >= 400 ? redactProviderNamesInValue(brandErrorBody(masked, res.statusCode), name) : masked);
   }) as typeof res.json;
 
-  // Error events inside a stream (`{"error": ...}`) get the same redaction;
-  // an escaped quote in generated text never matches the bare `"error"` key.
+  // Error events inside a stream (`{"error": ...}`) get the generic message of
+  // a 502 (they are upstream failures) and the same redaction; an escaped
+  // quote in generated text never matches the bare `"error"` key.
   const maskText = (text: string): string => {
     const name = nameFor();
     const masked = maskModelInText(text, name);
-    return res.statusCode >= 400 || masked.includes('"error"') ? redactProviderNames(masked, name) : masked;
+    if (res.statusCode >= 400) return redactProviderNames(masked, name);
+    return masked.includes('"error"') ? redactProviderNames(brandStreamErrors(masked), name) : masked;
   };
 
   const maskChunk = (chunk: unknown, encoding?: BufferEncoding): unknown => {

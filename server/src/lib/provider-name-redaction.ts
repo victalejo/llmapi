@@ -163,3 +163,48 @@ export function brandErrorBody(body: unknown, status: number): unknown {
   );
   return { ...record, error: { ...kept, message: replacement } };
 }
+
+/**
+ * An error event inside a stream whose headers already went out (HTTP 200).
+ * By then the failure is the upstream's (a stall, a cut, a rejected answer)
+ * and its text names the model that failed ("Provider error (MiniMax M2.5
+ * (upstream)): …"), so in brand mode it gets the message a 502 gets. Covers
+ * the OpenAI and Gemini `{error: {...}}` frames, Anthropic's
+ * `{type: 'error', error: {...}}`, Ollama's `{error: '…'}`, and the Responses
+ * API's `response.failed` (`response.error`) and `{type: 'error', message}`
+ * events. Any other event comes back as the same object.
+ */
+export function brandStreamErrorEvent(event: unknown): unknown {
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return event;
+  const record = event as Record<string, unknown>;
+  if (typeof record.error === 'string') return { ...record, error: GENERIC_ERROR_MESSAGES.failed };
+  if (record.error && typeof record.error === 'object' && !Array.isArray(record.error)) return brandErrorBody(record, 502);
+  if (record.type === 'error' && typeof record.message === 'string') return { ...record, message: GENERIC_ERROR_MESSAGES.failed };
+  const response = record.response;
+  if (response && typeof response === 'object' && !Array.isArray(response)) {
+    const failed = (response as Record<string, unknown>).error;
+    if (failed && typeof failed === 'object' && !Array.isArray(failed)) {
+      return { ...record, response: { ...response, error: { ...failed, message: GENERIC_ERROR_MESSAGES.failed } } };
+    }
+  }
+  return event;
+}
+
+/** brandStreamErrorEvent over each SSE `data:` line or NDJSON line of a
+ *  stream chunk. Lines that are not an error event are left byte for byte. */
+export function brandStreamErrors(text: string): string {
+  if (!text.includes('"error"')) return text;
+  return text.split('\n').map((line) => {
+    const prefix = line.startsWith('data: ') ? 'data: ' : line.startsWith('data:') ? 'data:' : '';
+    const payload = line.slice(prefix.length);
+    if (!payload.trimStart().startsWith('{') || !payload.includes('"error"')) return line;
+    let event: unknown;
+    try {
+      event = JSON.parse(payload);
+    } catch {
+      return line;
+    }
+    const branded = brandStreamErrorEvent(event);
+    return branded === event ? line : prefix + JSON.stringify(branded);
+  }).join('\n');
+}

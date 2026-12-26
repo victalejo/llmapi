@@ -144,6 +144,28 @@ describe('Public model name', () => {
     expect(res.headers.get('x-routed-via')).toBeNull();
   });
 
+  it('gives a stream that fails after its first words a generic error, without the model or provider', async () => {
+    await apiJson('PUT', '/api/settings/public-model-name', { name: 'victalejo-v1' });
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith(baseUrl)) return origFetch(input, init);
+      const content = `data: ${JSON.stringify({
+        id: 'chatcmpl-test', object: 'chat.completion.chunk', created: 1, model: 'llama-3.3-70b-versatile',
+        choices: [{ index: 0, delta: { role: 'assistant', content: 'hola' }, finish_reason: null }],
+      })}\n\n`;
+      const failure = `data: ${JSON.stringify({ error: { message: 'llama-3.3-70b-versatile on groq: tool_use_failed', code: 'tool_use_failed' } })}\n\n`;
+      return new Response(content + failure, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }) as unknown as typeof fetch;
+    const res = await rawPost('/v1/chat/completions',
+      { model: 'auto', stream: true, messages: [{ role: 'user', content: 'hi' }] },
+      { Authorization: `Bearer ${apiKey}` });
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain('hola');
+    expect(text).toContain('"type":"stream_error"');
+    expect(text).toContain('The service could not complete this request. Please retry.');
+    expect(text).not.toMatch(/llama|groq|Provider error|tool_use_failed/i);
+  });
+
   it('hides the real model on /v1/messages (Anthropic surface)', async () => {
     await apiJson('PUT', '/api/settings/public-model-name', { name: 'victalejo-v1' });
     const res = await rawPost('/v1/messages',
