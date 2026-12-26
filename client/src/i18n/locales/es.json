@@ -1332,7 +1332,7 @@
       "files": "Archivos de configuración",
       "writeError": "Comprueba los permisos de los archivos y la configuración actual y vuelve a intentarlo.",
       "missing": "Instala la CLI o añádela al PATH y vuelve a intentarlo.",
-      "intro": "Conecta herramientas de programación a un único gateway de modelos gratuitos con configuración generada y respaldo seguro.",
+      "intro": "Conecta tus herramientas de programación a tu gateway {brand}.",
       "all": "Agentes",
       "find": "Search",
       "cursor": "El editor centrado en la IA; pasa por la nube de Cursor, así que necesita una URL pública."
