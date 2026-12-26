@@ -6,6 +6,7 @@ import { encrypt } from '../../lib/crypto.js';
 import { listModerationModels, resolveModel } from '../../services/moderation.js';
 import { clearLastHealthyStampState } from '../../services/health.js';
 import { setPublicModelName } from '../../lib/model-mask.js';
+import { stubPublicDns } from '../helpers/dns.js';
 
 // POST /v1/moderations (#…): OpenAI-compatible content-moderation shim that
 // routes to the first enabled OpenAI/Mistral key and fails over
@@ -40,6 +41,20 @@ function insertKey(platform: string, modelScopeJson?: string): number {
   return Number(result.lastInsertRowid);
 }
 
+/** A custom relay at `baseUrl` with a key and the given catalog model ids. */
+function insertCustomEndpoint(baseUrl: string, modelIds: string[], enabled = 1): number {
+  const { encrypted, iv, authTag } = encrypt('sk-relay');
+  const key = Number(getDb().prepare(`
+    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled, base_url)
+    VALUES ('custom', 'relay', ?, ?, ?, 'healthy', 1, ?)
+  `).run(encrypted, iv, authTag, baseUrl).lastInsertRowid);
+  for (const modelId of modelIds) {
+    getDb().prepare('INSERT INTO models (platform, model_id, display_name, intelligence_rank, speed_rank, endpoint_scope, enabled) VALUES (\'custom\', ?, ?, 50, 50, ?, ?)')
+      .run(modelId, modelId, baseUrl.replace(/\/+$/, ''), enabled);
+  }
+  return key;
+}
+
 /** Mock provider moderation calls for one or more platforms in one spy.
  *  Failover walks several platforms, so a single mock must answer all of
  *  them (each mockModeration() call would otherwise replace the previous spy). */
@@ -49,6 +64,7 @@ function mockModeration(
   const urlPatterns: Record<string, string> = {
     openai: 'https://api.openai.com/v1/moderations',
     mistral: 'https://api.mistral.ai/v1/moderations',
+    custom: 'https://relay.example/v1/moderations',
   };
   const origFetch = global.fetch;
   const calls: string[] = [];
@@ -81,6 +97,7 @@ describe('moderation service — model resolution', () => {
 
   beforeEach(() => {
     getDb().prepare('DELETE FROM api_keys').run();
+    getDb().prepare("DELETE FROM models WHERE platform = 'custom'").run();
   });
 
   afterEach(restoreFetch);
@@ -94,6 +111,22 @@ describe('moderation service — model resolution', () => {
     const openai = models.find(m => m.platform === 'openai')!;
     expect(openai.modelId).toBe('omni-moderation-latest');
     expect(openai.baseUrl).toBe('https://api.openai.com');
+  });
+
+  it('lists a custom endpoint that offers OpenAI\'s moderation model, between OpenAI and Mistral', () => {
+    insertKey('mistral');
+    insertKey('openai');
+    const relay = insertCustomEndpoint('https://relay.example/v1/', ['gpt-4o-mini', 'omni-moderation', 'omni-moderation-latest']);
+    insertCustomEndpoint('https://chat-only.example/v1', ['gpt-4o-mini']);
+    insertCustomEndpoint('https://off.example/v1', ['omni-moderation-latest'], 0);
+    const models = listModerationModels();
+    expect(models.map(m => m.platform)).toEqual(['openai', 'custom', 'mistral']);
+    expect(models[1]).toMatchObject({
+      modelId: 'omni-moderation-latest',
+      keyId: relay,
+      url: 'https://relay.example/v1/moderations',
+    });
+    expect(models[0].url).toBe('https://api.openai.com/v1/moderations');
   });
 
   it('ignores disabled or unhealthy keys', () => {
@@ -146,6 +179,7 @@ describe('POST /v1/moderations route', () => {
 
   beforeEach(() => {
     getDb().prepare('DELETE FROM api_keys').run();
+    getDb().prepare("DELETE FROM models WHERE platform = 'custom'").run();
   });
 
   afterEach(restoreFetch);
@@ -212,6 +246,20 @@ describe('POST /v1/moderations route', () => {
     expect(status).toBe(200);
     expect(body._provider).toBe('mistral');
     expect(calls).toEqual(['openai', 'mistral']);
+  });
+
+  it('serves through a custom endpoint before trying Mistral', async () => {
+    insertKey('mistral');
+    insertCustomEndpoint('https://relay.example/v1', ['omni-moderation-latest']);
+    stubPublicDns();
+    const calls = mockModeration([
+      { platform: 'custom', response: { results: [{ flagged: true, categories: { violence: true }, category_scores: { violence: 0.9 } }] } },
+      { platform: 'mistral', response: {}, status: 402 },
+    ]);
+    const { status, body } = await postModeration({ input: 'voy a matarte' }, getUnifiedApiKey());
+    expect(status).toBe(200);
+    expect(calls).toEqual(['custom']);
+    expect(body.results).toEqual([{ flagged: true, categories: { violence: true }, category_scores: { violence: 0.9 } }]);
   });
 
   it('answers a Mistral result with the OpenAI fields', async () => {

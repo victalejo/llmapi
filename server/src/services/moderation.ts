@@ -2,9 +2,12 @@
  * Moderation service — proxy /v1/moderations requests to providers that
  * expose OpenAI-compatible moderation endpoints.
  *
- * Supported platforms (first key per platform wins):
+ * Supported platforms (first key per platform wins), in failover order:
  *   - openai        → https://api.openai.com/v1/moderations
- *   - mistral       → https://api.mistral.ai/v1/moderations (free tier)
+ *   - custom        → <base_url>/moderations, for each custom endpoint whose
+ *                     catalog offers OpenAI's moderation model (a relay)
+ *   - mistral       → https://api.mistral.ai/v1/moderations (needs a
+ *                     subscription: a key without one answers 402)
  *
  * OpenRouter and NVIDIA answer 404 on this path (checked 24 Dec 2026).
  *
@@ -15,6 +18,7 @@
 import { getDb } from '../db/index.js';
 import { getClientContext } from '../lib/client-context.js';
 import { decrypt } from '../lib/crypto.js';
+import { normalizeBaseUrl } from '../lib/endpoint-scope.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
 import { proxyFetch } from '../lib/proxy.js';
 import { checkMonthlyBudget, secondsUntilNextMonth } from './key-budget.js';
@@ -29,6 +33,8 @@ export interface ModerationModelRow {
   platform: string;
   modelId: string;
   baseUrl: string;
+  /** The moderation endpoint itself. */
+  url: string;
   keyId: number;
   encryptedKey: string;
   iv: string;
@@ -61,12 +67,17 @@ interface ModerationEndpoint {
   modelId: string;
 }
 
-const MODERATION_MODELS: Record<string, ModerationEndpoint> = {
+const MODERATION_MODELS: Record<'openai' | 'mistral', ModerationEndpoint> = {
   openai:     { baseUrl: 'https://api.openai.com',     modelId: 'omni-moderation-latest' },
   mistral:    { baseUrl: 'https://api.mistral.ai',     modelId: 'mistral-moderation-latest' },
 };
 
-const PLATFORM_ORDER = ['openai', 'mistral'] as const;
+
+// OpenAI's moderation model ids, in order of preference, as a relay's catalog
+// lists them. A custom endpoint that offers one serves the OpenAI shape.
+const OPENAI_MODERATION_IDS = ['omni-moderation-latest', 'omni-moderation', 'text-moderation-latest', 'text-moderation-stable'];
+
+interface KeyRow { id: number; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null; base_url?: string | null }
 
 // Mistral's name for each harm category, under the OpenAI name that clients
 // read. Its other categories (health, law, finance, pii, jailbreaking) are
@@ -101,37 +112,61 @@ function fromMistral(result: CategoryResult): CategoryResult & { flagged: boolea
 /*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
-export function listModerationModels(): ModerationModelRow[] {
-  const db = getDb();
+function usableKeys(platform: string): KeyRow[] {
+  return getDb().prepare(`
+    SELECT id, encrypted_key, iv, auth_tag, model_scope_json, base_url
+      FROM api_keys
+     WHERE platform = ?
+       AND enabled = 1
+       AND status IN ('healthy', 'unknown')
+     ORDER BY id
+  `).all(platform) as unknown as KeyRow[];
+}
+
+function rowFor(platform: string, modelId: string, baseUrl: string, url: string, key: KeyRow): ModerationModelRow {
+  return { platform, modelId, baseUrl, url, keyId: key.id, encryptedKey: key.encrypted_key, iv: key.iv, authTag: key.auth_tag };
+}
+
+function platformModerationModel(platform: keyof typeof MODERATION_MODELS): ModerationModelRow | null {
+  const ep = MODERATION_MODELS[platform];
+  // Per-key model scope (#657): a relay key scoped to a chat model group must
+  // never be picked to serve the moderation model — the same wall the chat
+  // router and search pools honour. Walk the platform's keys in the old
+  // first-key order and take the first one the scope admits.
+  const key = usableKeys(platform).find(k => scopeAllows(parseModelScope(k.model_scope_json), ep.modelId));
+  return key ? rowFor(platform, ep.modelId, ep.baseUrl, `${ep.baseUrl}/v1/moderations`, key) : null;
+}
+
+/** One row per custom endpoint whose enabled catalog offers OpenAI's
+ *  moderation model, with the first of its keys the scope admits. */
+function customModerationModels(): ModerationModelRow[] {
+  const offered = getDb().prepare(`
+    SELECT model_id, endpoint_scope
+      FROM models
+     WHERE platform = 'custom'
+       AND enabled = 1
+       AND endpoint_scope != ''
+       AND model_id IN (${OPENAI_MODERATION_IDS.map(() => '?').join(', ')})
+  `).all(...OPENAI_MODERATION_IDS) as { model_id: string; endpoint_scope: string }[];
+  const keys = usableKeys('custom');
+  const scopes = [...new Set(offered.map(row => row.endpoint_scope))].sort();
   const rows: ModerationModelRow[] = [];
-  for (const platform of PLATFORM_ORDER) {
-    const ep = MODERATION_MODELS[platform];
-    const keys = db.prepare(`
-      SELECT id, encrypted_key, iv, auth_tag, model_scope_json
-        FROM api_keys
-       WHERE platform = ?
-         AND enabled = 1
-         AND status IN ('healthy', 'unknown')
-       ORDER BY id
-    `).all(platform) as { id: number; encrypted_key: string; iv: string; auth_tag: string; model_scope_json: string | null }[];
-    // Per-key model scope (#657): a relay key scoped to a chat model group must
-    // never be picked to serve the moderation model — the same wall the chat
-    // router and search pools honour. Walk the platform's keys in the old
-    // first-key order and take the first one the scope admits.
-    const key = keys.find(k => scopeAllows(parseModelScope(k.model_scope_json), ep.modelId));
-    if (key) {
-      rows.push({
-        platform,
-        modelId: ep.modelId,
-        baseUrl: ep.baseUrl,
-        keyId: key.id,
-        encryptedKey: key.encrypted_key,
-        iv: key.iv,
-        authTag: key.auth_tag,
-      });
-    }
+  for (const scope of scopes) {
+    const ids = new Set(offered.filter(row => row.endpoint_scope === scope).map(row => row.model_id));
+    const modelId = OPENAI_MODERATION_IDS.find(id => ids.has(id))!;
+    const key = keys.find(k => k.base_url && normalizeBaseUrl(k.base_url) === scope
+      && scopeAllows(parseModelScope(k.model_scope_json), modelId));
+    if (key) rows.push(rowFor('custom', modelId, scope, `${scope}/moderations`, key));
   }
   return rows;
+}
+
+export function listModerationModels(): ModerationModelRow[] {
+  // OpenAI's own model first, direct or through a relay; Mistral's translated
+  // categories last.
+  const openai = platformModerationModel('openai');
+  const mistral = platformModerationModel('mistral');
+  return [...(openai ? [openai] : []), ...customModerationModels(), ...(mistral ? [mistral] : [])];
 }
 
 function getDefaultModel(): string | null {
@@ -157,8 +192,7 @@ async function callProvider(
   apiKey: string,
   inputs: string[],
 ): Promise<Record<string, unknown>> {
-  const url = `${row.baseUrl}/v1/moderations`;
-  const res = await proxyFetch(url, {
+  const res = await proxyFetch(row.url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -216,7 +250,7 @@ export async function runModerations(
   const resolved = resolveModel(model);
   if (!resolved) {
     throw new ModerationError(
-      'No moderation providers available. Add a Mistral or OpenAI API key.',
+      'No moderation providers available. Add an OpenAI or Mistral API key, or a custom endpoint that serves omni-moderation-latest.',
       503,
     );
   }
