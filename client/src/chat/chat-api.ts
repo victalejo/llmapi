@@ -103,6 +103,8 @@ export type TaskSchedule =
 export type RunStatus = 'ok' | 'failed'
 
 export interface ChatTask {
+  /** Saved by a key that has since been regenerated: its webhook may not be the user's. */
+  keyChanged: boolean
   id: number
   name: string
   prompt: string

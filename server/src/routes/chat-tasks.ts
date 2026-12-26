@@ -69,10 +69,18 @@ const patchSchema = taskSchema.partial().extend({ rotateSecret: z.boolean().opti
 
 const issues = (error: z.ZodError): string => error.issues.map(i => `${i.path.join('.') || 'body'}: ${i.message}`).join(', ');
 
-const withRunning = (task: ChatTask) => ({ ...task, running: isTaskRunning(task.id) });
-
 /** The caller's key, as the task stores it: saving binds the task to this key. */
 const keyHashOf = (res: Response): string => hashClientProfileKey(callerOf(res).token);
+
+/**
+ * A task as the caller sees it: whether it runs now, and whether it was saved
+ * by another key than the caller's (one since regenerated). Such a task's
+ * webhook may be someone else's: the form then asks for it again.
+ */
+function present(res: Response) {
+  const caller = keyHashOf(res);
+  return ({ keyHash, ...task }: ChatTask) => ({ ...task, running: isTaskRunning(task.id), keyChanged: keyHash !== caller });
+}
 
 function loadTask(req: Request, res: Response): ChatTask | null {
   const id = idParam(req);
@@ -96,7 +104,7 @@ function refused(res: Response, input: { model?: string | null; webhookUrl?: str
 }
 
 chatTasksRouter.get('/', (_req: Request, res: Response) => {
-  res.json({ tasks: listTasks(callerOf(res).owner).map(withRunning) });
+  res.json({ tasks: listTasks(callerOf(res).owner).map(present(res)) });
 });
 
 chatTasksRouter.post('/', (req: Request, res: Response) => {
@@ -108,7 +116,7 @@ chatTasksRouter.post('/', (req: Request, res: Response) => {
     return conflict(res, `Límite de ${MAX_TASKS_PER_KEY} tareas alcanzado: borra alguna para crear otra.`);
   }
   try {
-    res.status(201).json(withRunning(createTask(owner, parsed.data, keyHashOf(res))));
+    res.status(201).json(present(res)(createTask(owner, parsed.data, keyHashOf(res))));
   } catch (err) {
     if (err instanceof TaskInputError) return badRequest(res, err.message);
     throw err;
@@ -117,7 +125,7 @@ chatTasksRouter.post('/', (req: Request, res: Response) => {
 
 chatTasksRouter.get('/:id', (req: Request, res: Response) => {
   const task = loadTask(req, res);
-  if (task) res.json(withRunning(task));
+  if (task) res.json(present(res)(task));
 });
 
 chatTasksRouter.patch('/:id', (req: Request, res: Response) => {
@@ -129,7 +137,7 @@ chatTasksRouter.patch('/:id', (req: Request, res: Response) => {
   try {
     const updated = updateTask(callerOf(res).owner, task.id, parsed.data, keyHashOf(res));
     if (!updated) return notFound(res, 'Task');
-    res.json(withRunning(updated));
+    res.json(present(res)(updated));
   } catch (err) {
     if (err instanceof TaskInputError) return badRequest(res, err.message);
     throw err;
@@ -149,7 +157,7 @@ chatTasksRouter.post('/:id/run', (req: Request, res: Response) => {
   if (started === 'running') return conflict(res, 'Esta tarea ya se está ejecutando.');
   if (started === 'owner-busy') return conflict(res, 'Ya tienes otra tarea en curso: espera a que termine.');
   if (started === 'busy') return conflict(res, 'Hay otras tareas en curso: inténtalo en un minuto.');
-  res.status(202).json(withRunning(task));
+  res.status(202).json(present(res)(task));
 });
 
 chatTasksRouter.post('/:id/test-webhook', async (req: Request, res: Response) => {

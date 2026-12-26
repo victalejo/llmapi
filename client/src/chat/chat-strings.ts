@@ -76,6 +76,8 @@ export const S = {
   tasksTitle: 'Tareas programadas',
   tasksHint: 'El asistente cumple tus instrucciones a la hora que elijas. Cada resultado llega como un chat nuevo y, si quieres, a un webhook. De cada tarea se guardan los chats de sus últimas 20 ejecuciones.',
   webhookTo: (host: string) => `Webhook a ${host}`,
+  webhookKeyChanged: (host: string) =>
+    `Tu llave cambió desde que se guardó esta tarea, y su webhook iba a ${host}. Si es tuyo, escríbelo de nuevo: tendrá un secreto nuevo. Si lo dejas vacío, se quita.`,
   tasksEmpty: 'Todavía no tienes tareas. Por ejemplo: «Cada mañana, resúmeme las noticias de tecnología».',
   newTask: 'Nueva tarea',
   editTask: 'Editar tarea',

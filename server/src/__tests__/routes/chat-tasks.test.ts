@@ -151,7 +151,8 @@ describe('chat api: scheduled tasks', () => {
 
     const created = await call('POST', '/chat/api/tasks', alice, newTask({ timezone: 'america/bogota' }));
     expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ name: 'Noticias', timezone: 'America/Bogota', enabled: true, running: false, webhookUrl: null, webhookSecret: null });
+    expect(created.body).toMatchObject({ name: 'Noticias', timezone: 'America/Bogota', enabled: true, running: false, keyChanged: false, webhookUrl: null, webhookSecret: null });
+    expect(created.body).not.toHaveProperty('keyHash');
     expect(created.body.nextRunAt).toBeGreaterThan(Date.now());
     const id = created.body.id;
 
@@ -319,14 +320,14 @@ describe('chat api: scheduled tasks', () => {
     await settleRuns();
 
     const stopped = (await call('GET', `/chat/api/tasks/${task.id}`, regenerated)).body;
-    expect(stopped).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: 'failed' });
+    expect(stopped).toMatchObject({ enabled: false, nextRunAt: null, lastStatus: 'failed', keyChanged: true });
     expect(stopped.lastError).toMatch(/llave de acceso cambió/);
     expect(deliveries).toHaveLength(0);
     expect(upstreamBodies).toHaveLength(0);
 
     // Turned on by the new key: the webhook the old key set goes away.
     const resumed = (await call('PATCH', `/chat/api/tasks/${task.id}`, regenerated, { enabled: true })).body;
-    expect(resumed).toMatchObject({ enabled: true, webhookUrl: null, webhookSecret: null });
+    expect(resumed).toMatchObject({ enabled: true, webhookUrl: null, webhookSecret: null, keyChanged: false });
     await call('POST', `/chat/api/tasks/${task.id}/run`, regenerated);
     await settleRuns();
     expect((await call('GET', `/chat/api/tasks/${task.id}`, regenerated)).body.lastStatus).toBe('ok');

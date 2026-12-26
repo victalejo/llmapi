@@ -44,6 +44,8 @@ export interface ChatTask {
   lastWebhookError: string | null;
   createdAt: number;
   updatedAt: number;
+  /** Hash of the key that saved the task: routes compare it with the caller's, and never send it. */
+  keyHash: string;
 }
 
 export interface TaskInput {
@@ -132,6 +134,7 @@ function toTask(row: TaskRow): ChatTask {
     lastWebhookError: row.last_webhook_error,
     createdAt: row.created_at_ms,
     updatedAt: row.updated_at_ms,
+    keyHash: row.key_hash,
   };
 }
 

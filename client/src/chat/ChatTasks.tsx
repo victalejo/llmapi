@@ -91,9 +91,11 @@ function TaskForm({ task, models, saving, onSave, onCancel, onRotate, onTest }: 
   const [date, setDate] = useState(task?.schedule.kind === 'once' ? task.schedule.date : todayInput())
   const [days, setDays] = useState<number[]>(task?.schedule.kind === 'weekly' ? task.schedule.days : [1])
   const [timezone, setTimezone] = useState(task?.timezone ?? browserTimeZone())
-  const [webhookUrl, setWebhookUrl] = useState(task?.webhookUrl ?? '')
+  // A task saved by a key since regenerated may carry someone else's webhook:
+  // it is not filled in, so keeping it means typing it again.
+  const [webhookUrl, setWebhookUrl] = useState(task && !task.keyChanged ? (task.webhookUrl ?? '') : '')
   const [test, setTest] = useState<WebhookTest | 'sending' | null>(null)
-  const savedHook = task?.webhookSecret && task.webhookUrl === webhookUrl.trim() ? task : null
+  const savedHook = task?.webhookSecret && !task.keyChanged && task.webhookUrl === webhookUrl.trim() ? task : null
   const ready = name.trim() && prompt.trim() && time && (frequency !== 'once' || date) && (frequency !== 'weekly' || days.length > 0)
 
   const toggleDay = (day: number) => setDays(list => (list.includes(day) ? list.filter(d => d !== day) : [...list, day]))
@@ -216,6 +218,9 @@ function TaskForm({ task, models, saving, onSave, onCancel, onRotate, onTest }: 
               )}
             </div>
           </div>
+        )}
+        {task?.keyChanged && task.webhookUrl && (
+          <p className="mt-1 text-xs text-destructive">{S.webhookKeyChanged(hostOf(task.webhookUrl))}</p>
         )}
         {webhookUrl.trim() && !savedHook && <p className="mt-1 text-xs text-muted-foreground">{S.webhookSecretAfterSave}</p>}
       </div>
