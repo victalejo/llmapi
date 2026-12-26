@@ -155,7 +155,8 @@ describe('Router guard for non-chat providers (#1741)', () => {
     const route = routeRequest(1000);
     expect(route.modelDbId).toBe(modelId);
     expect(route.platform).toBe('beatapi');
-    expect(route.provider).toBe(getProvider('beatapi'));
+    // The router hands out the provider wrapped by lib/answer-start.ts.
+    expect(Object.getPrototypeOf(route.provider)).toBe(getProvider('beatapi'));
     expect(route.provider.supportsChat).toBe(true);
   });
 
