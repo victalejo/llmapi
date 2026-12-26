@@ -1,8 +1,9 @@
 import type { Request } from 'express';
 import { getDb, getUnifiedApiKey } from '../db/index.js';
 import { hasClientKeyPrefix } from './api-key-prefix.js';
-import { hashClientProfileKey, timingSafeStringEqual } from './system-prompt.js';
+import { hashClientProfileKey, timingSafeStringEqual, UNIFIED_API_KEY_ID } from './system-prompt.js';
 import { limitsFromRow, type ClientKeyLimits } from '../services/client-key-limits.js';
+import { decrypt } from './crypto.js';
 
 // Who is calling the end-user surfaces (/portal/api, /chat/api). They
 // authenticate with the gateway API key itself (Bearer), never with a
@@ -40,4 +41,22 @@ export function identifyPortalCaller(token: string | undefined): PortalCaller | 
     .get(hashClientProfileKey(token)) as ClientRow | undefined;
   if (!row || !row.enabled) return null;
   return { kind: 'client', row, limits: limitsFromRow(row) };
+}
+
+/**
+ * The key an owner of /chat data signs in with (owner as in chat_conversations:
+ * client_profiles.id, or 0 for the unified key), for work done on its behalf
+ * while nobody is signed in (scheduled tasks). Null when the client key was
+ * deleted or disabled.
+ */
+export function tokenOfOwner(owner: number): string | null {
+  if (owner === UNIFIED_API_KEY_ID) return getUnifiedApiKey() || null;
+  const row = getDb().prepare('SELECT enabled, encrypted_key, iv, auth_tag FROM client_profiles WHERE id = ?')
+    .get(owner) as Pick<ClientRow, 'enabled' | 'encrypted_key' | 'iv' | 'auth_tag'> | undefined;
+  if (!row || !row.enabled) return null;
+  try {
+    return decrypt(row.encrypted_key, row.iv, row.auth_tag);
+  } catch {
+    return null;
+  }
 }

@@ -10,6 +10,7 @@ import { ChatComposer } from './ChatComposer'
 import { ChatLogin } from './ChatLogin'
 import { ChatMemory } from './ChatMemory'
 import { ChatSidebar } from './ChatSidebar'
+import { ChatTasks } from './ChatTasks'
 import { ChatThread } from './ChatThread'
 import { ProjectHome } from './ProjectHome'
 import { useProjects } from './use-projects'
@@ -30,7 +31,22 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
   const [projects, projectActions] = useProjects(session.key, onLogout)
   const [menuOpen, setMenuOpen] = useState(false)
   const [memoryOpen, setMemoryOpen] = useState(false)
+  const [tasksOpen, setTasksOpen] = useState(false)
   const busy = state.streaming !== null
+  const { reload } = actions
+  const reloadQuietly = useCallback(() => void reload(true), [reload])
+
+  // Scheduled tasks add chats while the page is open: refresh the list now
+  // and then, and when the tab comes back.
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void reload(true) }
+    const timer = setInterval(refresh, 60_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [reload])
   const activeProjectId = state.active ? state.active.projectId : state.projectId
   const activeProject = projects.projects.find(p => p.id === activeProjectId) ?? null
   const showProjectHome = !state.active && projects.open !== null && projects.open.id === state.projectId
@@ -75,6 +91,7 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
           onDelete={id => void actions.remove(id)}
           onLogout={onLogout}
           onMemory={() => { setMemoryOpen(true); setMenuOpen(false) }}
+          onTasks={() => { setTasksOpen(true); setMenuOpen(false) }}
           projects={projects.projects}
           activeProjectId={activeProjectId}
           onOpenProject={openProject}
@@ -137,6 +154,15 @@ function ChatScreen({ session, onLogout }: { session: Session; onLogout: () => v
         />
       </main>
       <ChatMemory apiKey={session.key} open={memoryOpen} onClose={() => setMemoryOpen(false)} onUnauthorized={onLogout} />
+      <ChatTasks
+        apiKey={session.key}
+        models={session.me.models}
+        open={tasksOpen}
+        onClose={() => setTasksOpen(false)}
+        onUnauthorized={onLogout}
+        onRunFinished={reloadQuietly}
+        onOpenConversation={id => { reloadQuietly(); void actions.select(id) }}
+      />
     </div>
   )
 }

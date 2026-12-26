@@ -16,7 +16,7 @@ import {
   type PythonRun,
 } from './chat-python.js';
 
-/** Runs code in the user's browser and waits for its result (routes/chat-turn.ts). */
+/** Runs code in the user's browser and waits for its result (services/chat-answer.ts). */
 export type PythonRunner = (callId: string, code: string, signal: AbortSignal) => Promise<PythonResult>;
 
 // The tools the /chat assistant can use. The server runs them itself (the

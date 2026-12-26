@@ -95,6 +95,47 @@ export interface Project extends ProjectSummary {
   documents: ProjectDocument[]
 }
 
+/** When a task runs, in its time zone. days: 0 = Sunday. */
+export type TaskSchedule =
+  | { kind: 'once'; date: string; time: string }
+  | { kind: 'weekly'; days: number[]; time: string }
+
+export type RunStatus = 'ok' | 'failed'
+
+export interface ChatTask {
+  id: number
+  name: string
+  prompt: string
+  model: string | null
+  schedule: TaskSchedule
+  timezone: string
+  enabled: boolean
+  webhookUrl: string | null
+  webhookSecret: string | null
+  nextRunAt: number | null
+  lastRunAt: number | null
+  lastStatus: RunStatus | null
+  lastError: string | null
+  lastConversationId: number | null
+  lastWebhookStatus: RunStatus | null
+  lastWebhookError: string | null
+  running: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface TaskInput {
+  name: string
+  prompt: string
+  model: string | null
+  schedule: TaskSchedule
+  timezone: string
+  webhookUrl: string | null
+  enabled?: boolean
+}
+
+export type WebhookTest = { ok: true; status: number } | { ok: false; error: string }
+
 export class ChatApiError extends Error {
   readonly status: number
 
@@ -177,6 +218,13 @@ export const chatApi = {
     request<ProjectDocument>(key, 'POST', `/projects/${projectId}/documents`, doc),
   removeDocument: (key: string, projectId: number, id: number) =>
     request<void>(key, 'DELETE', `/projects/${projectId}/documents/${id}`),
+  tasks: (key: string) => request<{ tasks: ChatTask[] }>(key, 'GET', '/tasks'),
+  createTask: (key: string, input: TaskInput) => request<ChatTask>(key, 'POST', '/tasks', input),
+  updateTask: (key: string, id: number, patch: Partial<TaskInput> & { rotateSecret?: boolean }) =>
+    request<ChatTask>(key, 'PATCH', `/tasks/${id}`, patch),
+  removeTask: (key: string, id: number) => request<void>(key, 'DELETE', `/tasks/${id}`),
+  runTask: (key: string, id: number) => request<ChatTask>(key, 'POST', `/tasks/${id}/run`),
+  testWebhook: (key: string, id: number) => request<WebhookTest>(key, 'POST', `/tasks/${id}/test-webhook`),
 }
 
 export type StreamEvent =

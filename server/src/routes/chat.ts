@@ -1,10 +1,8 @@
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
-import { getBrandModels } from '../lib/brand-models.js';
 import { productName } from '../lib/product-name.js';
-import { bearer, identifyPortalCaller, type PortalCaller } from '../lib/portal-auth.js';
+import { bearer, identifyPortalCaller } from '../lib/portal-auth.js';
 import { UNIFIED_API_KEY_ID } from '../lib/system-prompt.js';
-import { isModelAllowed } from '../services/client-key-limits.js';
 import {
   appendMessage,
   countConversations,
@@ -21,9 +19,11 @@ import {
   updateConversation,
   type Conversation,
 } from '../services/chat-store.js';
-import { claimTurn, releaseTurn, runTurn } from './chat-turn.js';
-import { badRequest, callerOf, conflict, idParam, notFound, type ChatCaller } from './chat-http.js';
+import { runTurn } from './chat-turn.js';
+import { claimTurn, releaseTurn } from '../services/chat-answer.js';
+import { badRequest, callerOf, conflict, idParam, modelAllowed, modelsFor, notFound, type ChatCaller } from './chat-http.js';
 import { chatProjectsRouter } from './chat-projects.js';
+import { chatTasksRouter } from './chat-tasks.js';
 import { deliverPythonResult } from '../services/chat-python.js';
 import { PYODIDE_BASE } from '../lib/chat-csp.js';
 import { getProject } from '../services/chat-projects.js';
@@ -44,6 +44,7 @@ import { searchAvailable } from '../services/search.js';
 //   POST   /conversations/:id/python-result — the browser's output of a run_python call
 //                                              (sent as a `python` { runId, code } event)
 //   /projects/…                              — projects and their documents (routes/chat-projects.ts)
+//   /tasks/…                                 — scheduled tasks (routes/chat-tasks.ts)
 //   GET/DELETE /memories[/:id]               — what the assistant remembers about the caller
 //
 // Authenticates with the gateway API key itself, like /portal/api. Answers go
@@ -121,26 +122,6 @@ function loadOwned(req: Request, res: Response): Conversation | null {
   return conv;
 }
 
-interface ChatModel {
-  id: string;
-  description: string;
-  persona: boolean;
-}
-
-function modelsFor(caller: PortalCaller): ChatModel[] {
-  const brands = getBrandModels();
-  if (brands.length === 0) return [{ id: 'auto', description: '', persona: false }];
-  const allowed = caller.kind === 'client' ? brands.filter(m => isModelAllowed(caller.limits, m.id)) : brands;
-  return allowed.map(m => ({ id: m.id, description: m.description, persona: Boolean(m.systemPrompt) }));
-}
-
-/** Whether the caller may pick this model. Without brand models the gateway decides. */
-function modelAllowed(caller: PortalCaller, model: string | null | undefined): boolean {
-  if (model === undefined || model === null || getBrandModels().length === 0) return true;
-  const wanted = model.trim().toLowerCase();
-  return modelsFor(caller).some(m => m.id.toLowerCase() === wanted);
-}
-
 chatRouter.get('/me', (_req: Request, res: Response) => {
   const { caller } = callerOf(res);
   res.json({
@@ -152,6 +133,7 @@ chatRouter.get('/me', (_req: Request, res: Response) => {
 });
 
 chatRouter.use('/projects', chatProjectsRouter);
+chatRouter.use('/tasks', chatTasksRouter);
 
 // What the assistant remembers about this key: listed and deletable by the user.
 chatRouter.get('/memories', (_req: Request, res: Response) => {

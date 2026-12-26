@@ -77,7 +77,8 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-async function resolvePublic(url: URL, opts: ReadUrlOptions, signal: AbortSignal): Promise<ResolvedAddress> {
+/** The address to contact for `url`, once every address it resolves to is public. */
+export async function resolvePublic(url: URL, opts: ReadUrlOptions, signal: AbortSignal): Promise<ResolvedAddress> {
   const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
   const isPublic = opts.isPublic ?? defaultIsPublic;
   if (host === 'localhost' || host.endsWith('.localhost')) throw new UrlReadError('Esa dirección no es pública.');
@@ -104,6 +105,15 @@ interface RawResponse {
   truncated: boolean;
 }
 
+/** A socket lookup that connects to the address that was checked, whatever DNS says now. */
+export function pinnedLookup(pinned: ResolvedAddress): NonNullable<http.RequestOptions['lookup']> {
+  return (_hostname, options, callback) => {
+    const all = typeof options === 'object' && options !== null && (options as { all?: boolean }).all;
+    if (all) (callback as (err: null, addresses: ResolvedAddress[]) => void)(null, [pinned]);
+    else (callback as (err: null, address: string, family: number) => void)(null, pinned.address, pinned.family);
+  };
+}
+
 function fetchPinned(url: URL, pinned: ResolvedAddress, signal: AbortSignal): Promise<RawResponse> {
   const transport = url.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
@@ -111,12 +121,7 @@ function fetchPinned(url: URL, pinned: ResolvedAddress, signal: AbortSignal): Pr
       method: 'GET',
       headers: { 'user-agent': USER_AGENT, accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.1' },
       signal,
-      // Connect to the address that was checked, whatever DNS says now.
-      lookup: (_hostname, options, callback) => {
-        const all = typeof options === 'object' && options !== null && (options as { all?: boolean }).all;
-        if (all) (callback as (err: null, addresses: ResolvedAddress[]) => void)(null, [pinned]);
-        else (callback as (err: null, address: string, family: number) => void)(null, pinned.address, pinned.family);
-      },
+      lookup: pinnedLookup(pinned),
     }, res => {
       const chunks: Buffer[] = [];
       let size = 0;
