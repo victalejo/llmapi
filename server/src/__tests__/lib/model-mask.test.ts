@@ -20,6 +20,11 @@ describe('maskModelInValue', () => {
     expect(input.model).toBe('gemini-3.7-flash');
   });
 
+  it('drops a top-level provider field, but not one deeper down', () => {
+    const out = maskModelInValue({ id: 'gen-1', provider: 'Mistral', model: 'mistral-large', results: [{ provider: 'kept' }] }, 'v1');
+    expect(out).toEqual({ id: 'gen-1', model: 'v1', results: [{ provider: 'kept' }] });
+  });
+
   it('passes primitives and null through', () => {
     expect(maskModelInValue(null, 'v')).toBeNull();
     expect(maskModelInValue('model', 'v')).toBe('model');
@@ -43,6 +48,18 @@ describe('maskModelInText', () => {
     const text = '{"content":"{\\"model\\":\\"gpt\\"}","model":"real"}';
     const out = maskModelInText(text, 'v1');
     expect(JSON.parse(out)).toEqual({ content: '{"model":"gpt"}', model: 'v1' });
+  });
+
+  it('drops the top-level provider field of bodies and stream events', () => {
+    const chunk = 'data: {"id":"gen-1","provider":"Mistral","model":"mistralai/mistral-large","choices":[{"delta":{"content":"\\"provider\\":\\"x\\""}}]}\n\n';
+    const out = maskModelInText(chunk, 'v1');
+    expect(JSON.parse(out.slice(6, out.indexOf('\n')))).toEqual({ id: 'gen-1', model: 'v1', choices: [{ delta: { content: '"provider":"x"' } }] });
+    expect(maskModelInText('{"provider":"cloudflare","data":[{"embedding":[1]}]}', 'v1')).toBe('{"data":[{"embedding":[1]}]}');
+  });
+
+  it('leaves text with no top-level provider byte for byte', () => {
+    const text = 'data: {"choices":[{"delta":{"content":"the \\"provider\\" key"}}],"usage":{"provider":"x"}}\n\n';
+    expect(maskModelInText(text, 'v1')).toBe(text);
   });
 
   it('JSON-escapes the public name', () => {
