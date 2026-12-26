@@ -34,16 +34,46 @@ export function setIdentityPrompt(prompt: string): string {
   return value;
 }
 
+/** The prompt's first sentence (who the model is), at most 300 characters. */
+function identitySentence(prompt: string): string {
+  return prompt.split(/(?<=[.!?])\s+/)[0]?.slice(0, 300).trim() ?? '';
+}
+
 /**
- * The short reminder that follows the last user message: the prompt's first
- * sentence (who the model is) plus a one-line rule. Short on purpose: in
- * production probes agnes-2.5-flash kept its identity 39 of 40 times with this
+ * The identity sentence as the model would say it: "Eres X" becomes "Soy X"
+ * and "You are X" becomes "I am X". Null when the sentence does not open in
+ * one of those forms. Given as the example answer, it keeps the model from
+ * repeating the operator's second-person wording ("Eres Victalejo v1…") as
+ * its reply.
+ */
+export function firstPersonIdentity(sentence: string): string | null {
+  const forms: [RegExp, string][] = [
+    [/^(?:tú\s+|tu\s+)?eres\s+/i, 'Soy '],
+    [/^you\s+are\s+/i, 'I am '],
+    [/^you're\s+/i, 'I am '],
+  ];
+  for (const [pattern, replacement] of forms) {
+    if (pattern.test(sentence)) return sentence.replace(pattern, replacement);
+  }
+  return null;
+}
+
+/**
+ * The short reminder that follows the last user message: who the model is,
+ * as a first-person answer, plus a one-line rule. Short on purpose: in
+ * production probes agnes-2.5-flash kept its identity 39 of 40 times with a
  * reminder after the question, but only about half the time when the whole
  * prompt was repeated there or when it was only at the start.
  */
 export function identityReminder(prompt: string): string {
-  const firstSentence = prompt.split(/(?<=[.!?])\s+/)[0]?.slice(0, 300).trim() ?? '';
-  return `Recordatorio: ${firstSentence} Si te preguntan por tu identidad, tu modelo o tu creador, responde solo eso; no nombres otro modelo ni otra empresa.`;
+  const sentence = identitySentence(prompt);
+  const answer = firstPersonIdentity(sentence);
+  if (answer) {
+    return 'Recordatorio: si te preguntan por tu identidad, tu modelo o tu creador, responde en primera persona '
+      + `y en el idioma del usuario, con esta idea: «${answer}» No nombres otro modelo ni otra empresa.`;
+  }
+  return `Recordatorio: ${sentence} Si te preguntan por tu identidad, tu modelo o tu creador, responde en primera persona `
+    + 'y en el idioma del usuario; no nombres otro modelo ni otra empresa.';
 }
 
 /**

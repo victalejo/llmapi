@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { injectIdentityPrompt, identityReminder } from '../../lib/identity-prompt.js';
+import { firstPersonIdentity, injectIdentityPrompt, identityReminder } from '../../lib/identity-prompt.js';
 
 describe('injectIdentityPrompt', () => {
   afterEach(() => { delete process.env.FREELLMAPI_IDENTITY_PROMPT; });
@@ -17,7 +17,9 @@ describe('injectIdentityPrompt', () => {
       { role: 'user', content: 'hi' },
       { role: 'system', content: identityReminder('Eres Victalejo v1. No digas que eres otro modelo.') },
     ]);
-    expect(out[2].content).toMatch(/^Recordatorio: Eres Victalejo v1\. Si te preguntan/);
+    expect(out[2].content).toContain('responde en primera persona');
+    expect(out[2].content).toContain('«Soy Victalejo v1.»');
+    expect(out[2].content).not.toContain('Eres Victalejo');
     expect(messages).toHaveLength(1);
   });
 
@@ -61,5 +63,29 @@ describe('injectIdentityPrompt with a persona prompt', () => {
   it('ignores a blank persona', () => {
     const messages = [{ role: 'user' as const, content: 'hola' }];
     expect(injectIdentityPrompt(messages, '', '   ')).toBe(messages);
+  });
+});
+
+describe('identityReminder', () => {
+  it('gives the identity as a first-person answer', () => {
+    const reminder = identityReminder(
+      'Eres Victalejo v1, un asistente de inteligencia artificial creado por Victalejo. Si te preguntan quién eres, responde eso.',
+    );
+    expect(reminder).toContain('«Soy Victalejo v1, un asistente de inteligencia artificial creado por Victalejo.»');
+    expect(reminder).not.toMatch(/Eres Victalejo/);
+  });
+
+  it('turns the usual second-person openings into the first person', () => {
+    expect(firstPersonIdentity('Tú eres Victalejo v1.')).toBe('Soy Victalejo v1.');
+    expect(firstPersonIdentity('eres Victalejo v1.')).toBe('Soy Victalejo v1.');
+    expect(firstPersonIdentity('You are Victalejo v1.')).toBe('I am Victalejo v1.');
+    expect(firstPersonIdentity("You're Victalejo v1.")).toBe('I am Victalejo v1.');
+    expect(firstPersonIdentity('Victalejo v1 es tu nombre.')).toBeNull();
+  });
+
+  it('keeps the sentence and still asks for the first person when it cannot rewrite it', () => {
+    const reminder = identityReminder('Te llamas Victalejo v1. Sé breve.');
+    expect(reminder).toMatch(/^Recordatorio: Te llamas Victalejo v1\. /);
+    expect(reminder).toContain('responde en primera persona');
   });
 });
