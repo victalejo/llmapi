@@ -25,6 +25,19 @@ describe('maskModelInValue', () => {
     expect(out).toEqual({ id: 'gen-1', model: 'v1', results: [{ provider: 'kept' }] });
   });
 
+  it('drops the top-level routing fields and x_ extensions of moderation and fusion bodies', () => {
+    const out = maskModelInValue({
+      id: 'fusion-1',
+      model: 'fusion',
+      _provider: 'openai',
+      _fusion: { panel: [{ platform: 'groq', model: 'llama-3.3-70b' }], judge: { platform: 'cerebras', model: 'qwen' } },
+      x_fusion: { judge: 'cerebras/qwen', panel: [{ platform: 'groq' }] },
+      x_groq: { id: 'req_1' },
+      choices: [{ message: { content: 'ok', x_note: 'kept' } }],
+    }, 'v1');
+    expect(out).toEqual({ id: 'fusion-1', model: 'v1', choices: [{ message: { content: 'ok', x_note: 'kept' } }] });
+  });
+
   it('passes primitives and null through', () => {
     expect(maskModelInValue(null, 'v')).toBeNull();
     expect(maskModelInValue('model', 'v')).toBe('model');
@@ -55,6 +68,14 @@ describe('maskModelInText', () => {
     const out = maskModelInText(chunk, 'v1');
     expect(JSON.parse(out.slice(6, out.indexOf('\n')))).toEqual({ id: 'gen-1', model: 'v1', choices: [{ delta: { content: '"provider":"x"' } }] });
     expect(maskModelInText('{"provider":"cloudflare","data":[{"embedding":[1]}]}', 'v1')).toBe('{"data":[{"embedding":[1]}]}');
+  });
+
+  it('drops _fusion and x_ fields from stream events', () => {
+    const frame = 'data: {"id":"f","model":"fusion","choices":[{"index":0,"delta":{}}],"_fusion":{"event":"judge","platform":"cerebras","model":"qwen"}}\n\n'
+      + 'data: {"id":"c","model":"llama","choices":[{"index":0,"delta":{"content":"hi"}}],"x_groq":{"id":"req_1"}}\n\n';
+    const out = maskModelInText(frame, 'v1');
+    expect(out).toBe('data: {"id":"f","model":"v1","choices":[{"index":0,"delta":{}}]}\n\n'
+      + 'data: {"id":"c","model":"v1","choices":[{"index":0,"delta":{"content":"hi"}}]}\n\n');
   });
 
   it('leaves text with no top-level provider byte for byte', () => {
