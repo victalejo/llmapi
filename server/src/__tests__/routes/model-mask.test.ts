@@ -131,12 +131,12 @@ describe('Public model name', () => {
     expect(json.choices[0].message.content).toBe('ok');
   });
 
-  it('drops the provider field an upstream adds, in JSON and in streamed chunks', async () => {
+  it('drops the provider field and vendor x_ fields an upstream adds, in JSON and in streamed chunks', async () => {
     await apiJson('PUT', '/api/settings/public-model-name', { name: 'victalejo-v1' });
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).startsWith(baseUrl)) return origFetch(input, init);
       const sent = JSON.parse(String(init?.body ?? '{}'));
-      const base = { id: 'gen-1', provider: 'Mistral', model: 'llama-3.3-70b-versatile', created: 1 };
+      const base = { id: 'gen-1', provider: 'Mistral', model: 'llama-3.3-70b-versatile', created: 1, x_groq: { id: 'req_1' } };
       if (sent.stream) {
         const chunk = (delta: Record<string, unknown>, finish: string | null) => `data: ${JSON.stringify({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
         // Two pieces: the gateway rebuilds the first chunk, later ones pass through.
@@ -153,7 +153,7 @@ describe('Public model name', () => {
     for (const stream of [false, true]) {
       const text = await call(stream);
       expect(text).toMatch(stream ? /"content":"la"/ : /"content":"ok"/);
-      expect(text).not.toMatch(/"provider"|Mistral/);
+      expect(text).not.toMatch(/"provider"|Mistral|groq/i);
     }
     // Without a public name the gateway passes the field through, as before.
     await apiJson('PUT', '/api/settings/public-model-name', { name: '' });

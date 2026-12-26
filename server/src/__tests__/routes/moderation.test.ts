@@ -5,6 +5,7 @@ import { initDb, getDb, getUnifiedApiKey } from '../../db/index.js';
 import { encrypt } from '../../lib/crypto.js';
 import { listModerationModels, resolveModel } from '../../services/moderation.js';
 import { clearLastHealthyStampState } from '../../services/health.js';
+import { setPublicModelName } from '../../lib/model-mask.js';
 
 // POST /v1/moderations (#…): OpenAI-compatible content-moderation shim that
 // routes to the first enabled OpenAI/Mistral key and fails over
@@ -182,6 +183,19 @@ describe('POST /v1/moderations route', () => {
     expect(body.model).toBe('omni-moderation-latest');
     expect(body.results).toHaveLength(1);
     expect(body.results[0].flagged).toBe(false);
+  });
+
+  it('does not name the provider or model once a public model name is set', async () => {
+    insertKey('openai');
+    mockModeration([{ platform: 'openai', response: { results: [{ flagged: false }] } }]);
+    setPublicModelName('victalejo-v1');
+    try {
+      const { status, body } = await postModeration({ input: 'a perfectly fine sentence' }, getUnifiedApiKey());
+      expect(status).toBe(200);
+      expect(body).toEqual({ id: 'modr-test', model: 'victalejo-v1', results: [{ flagged: false }] });
+    } finally {
+      setPublicModelName('');
+    }
   });
 
   it('fails over to the next platform when the first errors', async () => {

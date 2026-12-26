@@ -8,9 +8,11 @@ import { brandErrorBody, brandStreamErrors, redactProviderNames, redactProviderN
 // (JSON bodies and streamed SSE / NDJSON chunks alike) reads as this name, the
 // `_routed_via` body field is dropped, and the routing headers that name the
 // provider or model (X-Routed-Via, X-Provider, X-Model, fallback trail...) are
-// not sent. A top-level `provider` field (OpenRouter-style upstreams add one,
-// and the gateway's own embeddings, rerank, search and image responses carry
-// one) is dropped too.
+// not sent. Top-level fields that name who answered are dropped too:
+// `provider` (OpenRouter-style upstreams add one, and the gateway's own
+// embeddings, rerank, search and image responses carry one), `_provider`
+// (moderations), `_fusion` (each fusion panel member's platform) and any
+// `x_*` extension (a vendor's, like x_groq, or the gateway's x_fusion).
 //
 // The real route is still recorded in the request log and analytics. A request
 // that also carries a valid dashboard session (X-Dashboard-Token, as the
@@ -39,8 +41,10 @@ export const MASKED_HEADERS: ReadonlySet<string> = new Set([
 const MODEL_KEYS: ReadonlySet<string> = new Set(['model', 'modelVersion', 'model_version']);
 const HIDDEN_KEYS: ReadonlySet<string> = new Set(['_routed_via']);
 // Only at the top of a response or stream event: deeper down, a key by that
-// name can be ordinary data.
-const TOP_LEVEL_HIDDEN_KEYS: ReadonlySet<string> = new Set(['provider']);
+// name can be ordinary data. OpenAI's schema defines no `x_*` field.
+const TOP_LEVEL_HIDDEN_KEYS: ReadonlySet<string> = new Set(['provider', '_provider', '_fusion']);
+const isTopLevelHidden = (key: string): boolean => TOP_LEVEL_HIDDEN_KEYS.has(key) || key.startsWith('x_');
+const TOP_LEVEL_HIDDEN_HINT = /"(?:provider|_provider|_fusion|x_[^"]*)"\s*:/;
 
 export function getPublicModelName(): string {
   try {
@@ -64,7 +68,7 @@ export function maskModelInValue(value: unknown, publicName: string, topLevel = 
   if (value === null || typeof value !== 'object') return value;
   const out: Record<string, unknown> = {};
   for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
-    if (HIDDEN_KEYS.has(key) || (topLevel && TOP_LEVEL_HIDDEN_KEYS.has(key))) continue;
+    if (HIDDEN_KEYS.has(key) || (topLevel && isTopLevelHidden(key))) continue;
     out[key] = MODEL_KEYS.has(key) && typeof inner === 'string'
       ? publicName
       : maskModelInValue(inner, publicName, false);
@@ -73,13 +77,13 @@ export function maskModelInValue(value: unknown, publicName: string, topLevel = 
 }
 
 /** Each JSON line of `text` (a body, an SSE `data:` line or an NDJSON line)
- *  without its top-level `provider` field. Other lines stay byte for byte. */
+ *  without its top-level hidden fields. Other lines stay byte for byte. */
 function dropTopLevelHidden(text: string): string {
-  if (!text.includes('"provider"')) return text;
+  if (!TOP_LEVEL_HIDDEN_HINT.test(text)) return text;
   return text.split('\n').map((line) => {
     const prefix = line.startsWith('data: ') ? 'data: ' : line.startsWith('data:') ? 'data:' : '';
     const payload = line.slice(prefix.length);
-    if (!payload.trimStart().startsWith('{') || !payload.includes('"provider"')) return line;
+    if (!payload.trimStart().startsWith('{') || !TOP_LEVEL_HIDDEN_HINT.test(payload)) return line;
     let event: unknown;
     try {
       event = JSON.parse(payload);
@@ -88,8 +92,8 @@ function dropTopLevelHidden(text: string): string {
     }
     if (!event || typeof event !== 'object' || Array.isArray(event)) return line;
     const record = event as Record<string, unknown>;
-    if (![...TOP_LEVEL_HIDDEN_KEYS].some(key => Object.hasOwn(record, key))) return line;
-    const kept = Object.fromEntries(Object.entries(record).filter(([key]) => !TOP_LEVEL_HIDDEN_KEYS.has(key)));
+    if (!Object.keys(record).some(isTopLevelHidden)) return line;
+    const kept = Object.fromEntries(Object.entries(record).filter(([key]) => !isTopLevelHidden(key)));
     return prefix + JSON.stringify(kept);
   }).join('\n');
 }
